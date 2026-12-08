@@ -1,6 +1,7 @@
 // First person: a 1.8 m capsule against the set's BVH (three-mesh-bvh's character controller, in substeps), the
-// Unreal player's numbers (5.2 m/s jog, eyes 1.70 m up, FOV 95), Shift to walk, Space to jump; swims in the deep
-// pools (eyes ~15 cm over the water, 2.6 m/s), wades the flooded ones; pushes the exit doors open.
+// Unreal player's numbers (5.2 m/s jog, eyes 1.70 m up, FOV 95), Shift to walk, Space to jump (or the touch stick: a
+// little push walks, a full one runs); swims in the deep pools (eyes ~15 cm over the water, 2.6 m/s), wades the flooded
+// ones; pushes the swinging doors open, rattles the locked ones' handles.
 import * as THREE from 'three';
 
 const RADIUS = 0.35;
@@ -14,31 +15,35 @@ const JUMP = 5.2;
 const SUBSTEPS = 5;
 
 const DOOR_STOP = THREE.MathUtils.degToRad(88);
+const STICK_DEAD = 0.12;    // the touch stick: ignored under this, walks under STICK_RUN, runs over it
+const STICK_RUN = 0.6;
+const LOCK_REACH = 0.55;    // m from a locked door's face to the player's middle (the capsule's front 20 cm off it)
+const RATTLE_EVERY = 1.2;   // s
 
 export class Player {
   constructor(camera, world, dom) {
     this.camera = camera;
     this.world = world;
-    this.pos = world.start.pos.clone().setY(0);           // the feet
-    const d = world.start.look.clone().sub(world.start.pos);
-    this.yaw = Math.atan2(-d.x, -d.z);
-    this.pitch = 0;
+    this.pos = new THREE.Vector3();      // the feet
     this.vel = new THREE.Vector3();
+    this.respawn();
     this.onGround = false;
     this.swimming = false;
     this.wading = false;
     this.moving = 0;          // 0 still, 1 walking, 2 running
     this.keys = {};
+    this.stick = { x: 0, y: 0 };   // the touch stick: x right, y forward, length 0..1
     this.stride = 0;
     this.onStep = null;       // footstep callback (kind)
     this.onLand = null;
+    this.onLocked = null;     // walked into a locked door (its kind)
+    this.rattleIn = 0;
     this.bob = 0;
     addEventListener('keydown', (e) => { this.keys[e.code] = true; });
     addEventListener('keyup', (e) => { this.keys[e.code] = false; });
     dom.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== dom) return;
-      this.yaw -= e.movementX * 0.0022;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022, -1.45, 1.4);
+      this.turn(e.movementX * 0.0022, e.movementY * 0.0022);
     });
     this.seg = new THREE.Line3(new THREE.Vector3(0, RADIUS, 0), new THREE.Vector3(0, HEIGHT - RADIUS, 0));
     this._s = new THREE.Line3();
@@ -46,6 +51,11 @@ export class Player {
     this._tp = new THREE.Vector3();
     this._cp = new THREE.Vector3();
     this._v = new THREE.Vector3();
+  }
+
+  turn(yaw, pitch) {
+    this.yaw -= yaw;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - pitch, -1.45, 1.4);
   }
 
   water() {
@@ -58,12 +68,19 @@ export class Player {
 
   update(dt) {
     const k = this.keys;
-    const fwd = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0);
-    const side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+    let fwd = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0);
+    let side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+    let walk = k.ShiftLeft || k.ShiftRight;
+    const push = Math.hypot(this.stick.x, this.stick.y);
+    if (push > STICK_DEAD) {
+      fwd = this.stick.y;
+      side = this.stick.x;
+      walk = push < STICK_RUN;
+    }
     const w = this.water();
     this.swimming = !!(w && w.deep && this.pos.y < w.water - 1.2);
     this.wading = !!(w && !this.swimming);
-    let speed = this.swimming ? SWIM : (k.ShiftLeft || k.ShiftRight ? WALK : RUN);
+    let speed = this.swimming ? SWIM : (walk ? WALK : RUN);
     if (this.wading) speed *= 0.55;
     const dir = new THREE.Vector3(side, 0, -fwd);
     if (dir.lengthSq() > 0) dir.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw).multiplyScalar(speed);
@@ -88,6 +105,7 @@ export class Player {
     const h = dt / SUBSTEPS;
     for (let i = 0; i < SUBSTEPS; i++) this.step(h);
     this.pushDoors();
+    this.tryLocked(dt);
     if (!wasGround && this.onGround && fall < -4) this.onLand?.();
 
     // footsteps every stride on the ground (2.2 m a cycle at a run: 6 steps a jog loop in the Unreal clips)
@@ -105,13 +123,18 @@ export class Player {
     this.camera.rotation.set(this.pitch, this.yaw, Math.sin(this.bob) * (this.moving === 2 ? 0.004 : 0.0015), 'YXZ');
   }
 
+  // back at the start, looking the start's way
   respawn() {
-    this.pos.copy(this.world.start.pos).setY(0);
+    const { pos, look } = this.world.start;
+    this.pos.copy(pos).setY(0);
     this.vel.set(0, 0, 0);
+    this.yaw = Math.atan2(pos.x - look.x, pos.z - look.z);
+    this.pitch = 0;
+    this.moving = 0;
   }
 
+  // the set, then this run's walls (the break room, the closed doorways)
   step(dt) {
-    const { collider } = this.world;
     this.pos.addScaledVector(this.vel, dt);
     const s = this._s.copy(this.seg);
     s.start.add(this.pos);
@@ -121,7 +144,7 @@ export class Player {
     box.max.addScalar(RADIUS);
     const tp = this._tp;
     const cp = this._cp;
-    collider.geometry.boundsTree.shapecast({
+    const cast = {
       intersectsBounds: (b) => b.intersectsBox(box),
       intersectsTriangle: (tri) => {
         const dist = tri.closestPointToSegment(s, tp, cp);
@@ -132,7 +155,9 @@ export class Player {
           s.end.addScaledVector(n, depth);
         }
       },
-    });
+    };
+    this.world.collider.geometry.boundsTree.shapecast(cast);
+    this.world.runCollider?.geometry.boundsTree?.shapecast(cast);
     const delta = this._v.copy(s.start).sub(this.seg.start).sub(this.pos);
     this.onGround = delta.y > Math.abs(dt * this.vel.y * 0.25);
     const off = Math.max(0, delta.length() - 1e-5);
@@ -169,6 +194,23 @@ export class Player {
           }
         }
       }
+    }
+  }
+
+  // walking into a locked door (close to its face, within its width, moving toward it) rattles its handle, again every
+  // RATTLE_EVERY s while you keep at it
+  tryLocked(dt) {
+    this.rattleIn = Math.max(0, this.rattleIn - dt);
+    if (this.rattleIn > 0) return;
+    for (const d of this.world.locked) {
+      const dx = this.pos.x - d.at.x;
+      const dz = this.pos.z - d.at.z;
+      const out = dx * d.n.x + dz * d.n.z;
+      if (out < -0.1 || out > LOCK_REACH || Math.abs(dz * d.n.x - dx * d.n.z) > d.half) continue;
+      if (Math.abs(this.pos.y - d.at.y) > 1 || this.vel.x * d.n.x + this.vel.z * d.n.z > -0.5) continue;
+      this.rattleIn = RATTLE_EVERY;
+      this.onLocked?.(d.kind);
+      return;
     }
   }
 }

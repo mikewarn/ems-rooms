@@ -1,10 +1,12 @@
 {
-  "name": "backrooms-web",
+  "name": "the-ems-rooms",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "export": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tools/export_level.py",
+    "export": "npm run level && npm run assets",
+    "level": "node tools/blender.mjs tools/make_level.py",
+    "assets": "node tools/blender.mjs tools/export_level.py",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"

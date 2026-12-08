@@ -4,6 +4,7 @@
 //  the player  footsteps (a random take, never the last two, a little pitch and gain), landing, breathing: the
 //              running breath builds the longer you run (its heavy end loops), a calm breath when you stop
 //  rooms       reverb: hallways 1.3 s, basement 4 s and dark, the pool wing 3.2 s and bright
+//  doors       a locked door's handle rattled (synthesised): a patient room's latch, a utility room's heavy steel
 import * as THREE from 'three';
 
 const FILES = ['SW_Pager_Far', 'SW_Pager_Near', 'SW_Breath_Run', 'SW_Breath_Idle',
@@ -34,6 +35,65 @@ function impulse(ctx, seconds, dark) {
     }
   }
   return ir;
+}
+
+function noise(ctx, seconds) {
+  const b = ctx.createBuffer(1, Math.floor(seconds * ctx.sampleRate), ctx.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+
+// a locked door's handle tried: a few quick clacks (the latch against its keeper, the leaf knocking in its frame), each a
+// noise burst through resonant bandpasses (the metal's modes) over a low knock, with a short ring of the hardware. A
+// patient room's lever is light and quick; a utility room's steel door lower, slower and clunkier
+const DOORS = {
+  patient: { modes: [[900, 8, 0.6], [1900, 14, 1], [3100, 22, 0.7], [4700, 28, 0.3]], ring: [2600, 0.05],
+    knock: [240, 0.04, 2.2], hits: [3, 5], gap: [0.04, 0.05], burst: 0.022, gain: 0.55 },
+  utility: { modes: [[430, 7, 1], [800, 12, 0.8], [1400, 16, 0.5], [2400, 20, 0.25]], ring: [610, 0.16],
+    knock: [110, 0.1, 2.8], hits: [2, 3], gap: [0.08, 0.08], burst: 0.045, gain: 1.1 },
+};
+
+export function rattle(ctx, dest, noiseBuf, kind, when) {
+  const k = DOORS[kind] || DOORS.patient;
+  const out = ctx.createGain();
+  out.gain.value = k.gain;
+  out.connect(dest);
+  const n = k.hits[0] + Math.floor(Math.random() * (k.hits[1] - k.hits[0] + 1));
+  let t = when;
+  for (let i = 0; i < n; i++) {
+    const amp = i === 0 ? 1 : 0.45 + Math.random() * 0.5;
+    const rate = 0.92 + Math.random() * 0.16;
+    // the clack
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(amp, t + 0.001);
+    env.gain.exponentialRampToValueAtTime(0.001, t + k.burst);
+    src.connect(env);
+    for (const [f, q, g] of k.modes) {
+      const bp = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: f * rate, Q: q });
+      env.connect(bp).connect(new GainNode(ctx, { gain: g * Math.sqrt(q) * 1.6 })).connect(out);
+    }
+    // the knock: the same burst, low and longer
+    const kn = ctx.createGain();
+    kn.gain.setValueAtTime(0, t);
+    kn.gain.linearRampToValueAtTime(amp * k.knock[2], t + 0.002);
+    kn.gain.exponentialRampToValueAtTime(0.001, t + k.knock[1]);
+    src.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: k.knock[0], Q: 2 })).connect(kn).connect(out);
+    src.start(t, Math.random() * 0.8, k.knock[1] + 0.05);
+    // the ring
+    const osc = new OscillatorNode(ctx, { type: 'sine', frequency: k.ring[0] * rate });
+    const rg = ctx.createGain();
+    rg.gain.setValueAtTime(0, t);
+    rg.gain.linearRampToValueAtTime(amp * 0.08, t + 0.002);
+    rg.gain.exponentialRampToValueAtTime(0.0005, t + k.ring[1]);
+    osc.connect(rg).connect(out);
+    osc.start(t);
+    osc.stop(t + k.ring[1] + 0.02);
+    t += k.gap[0] + Math.random() * k.gap[1];
+  }
 }
 
 export class Sound {
@@ -69,14 +129,17 @@ export class Sound {
     this.occl.type = 'lowpass';
     this.occl.frequency.value = 20000;
     this.occlGain = ctx.createGain();
-    this.occl.connect(this.occlGain).connect(this.panner).connect(this.bus);
+    this.pagerOut = ctx.createGain();       // ducked under the death card's alert
+    this.occl.connect(this.occlGain).connect(this.panner).connect(this.pagerOut).connect(this.bus);
     this.far = this.loopSource('SW_Pager_Far', this.occl);
     this.near = this.loopSource('SW_Pager_Near', this.occl);
 
+    this.noise = noise(ctx, 1);
     this.lastSteps = [];
     this.exertion = 0;          // seconds of running, decaying at rest: where the running breath picks up
     this.breath = null;
     this.calmAt = 0;
+    this.ready = true;          // the context exists from the first line of init (for a tap to resume it); the rest now
   }
 
   loopSource(name, dest) {
@@ -114,6 +177,35 @@ export class Sound {
 
   land() { this.oneShot(`SW_Land_0${1 + Math.floor(Math.random() * 3)}`, 0.9); }
 
+  rattle(kind) { rattle(this.ctx, this.bus, this.noise, kind, this.ctx.currentTime + 0.005); }
+
+  // dispatched: the pager's alert right in your ears for secs, fading out with the card; its own loops and the
+  // breathing hushed meanwhile
+  dispatched(secs) {
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const s = ctx.createBufferSource();
+    s.buffer = this.buf.SW_Pager_Near;
+    s.loop = true;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.7, t);
+    g.gain.setValueAtTime(0.7, t + secs - 0.7);
+    g.gain.linearRampToValueAtTime(0, t + secs);
+    s.connect(g).connect(this.master);
+    s.start(t);
+    s.stop(t + secs + 0.05);
+    this.pagerOut.gain.cancelScheduledValues(t);
+    this.pagerOut.gain.setTargetAtTime(0, t, 0.03);
+    this.pagerOut.gain.setTargetAtTime(1, t + secs, 0.3);
+    if (this.breath) {
+      smooth(this.breath.g.gain, 0, ctx, 0.08);
+      this.breath.s.stop(t + 0.5);
+      this.breath = null;
+    }
+    this.exertion = 0;
+    this.calmAt = t + secs + 1.5;
+  }
+
   update(dt, camera, player, world, room) {
     const ctx = this.ctx;
     // listener
@@ -136,7 +228,7 @@ export class Sound {
       const dir = c.clone().sub(p);
       const ray = new THREE.Raycaster(p, dir.normalize(), 0, d - 0.9);
       ray.firstHitOnly = true;
-      const blocked = ray.intersectObject(world.collider).length > 0;
+      const blocked = ray.intersectObjects([world.collider, world.runCollider].filter(Boolean), false).length > 0;
       smooth(this.occlGain.gain, blocked ? 0.03 : 1, ctx, 0.15);
       smooth(this.occl.frequency, blocked ? 400 : 20000, ctx, 0.15);
     }

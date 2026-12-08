@@ -1,16 +1,20 @@
-"""Backrooms Web - turn the Unreal project's source meshes into web assets (Blender, headless, ~1 min).
+"""The EMS Rooms - turn the level builder's output (build/level/, from make_level.py) into web assets (Blender,
+headless, ~30 s).
 
-  npm run export
-  (= /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tools/export_level.py)
+  npm run export        (runs make_level.py, then this)
 
-Reads only from the Unreal project (../Backrooms/Asset Drop: never writes there) and writes public/assets/:
-  level.glb      the static set (walls, floors, stairs, trim, basement, pool wing...), Draco-compressed, one node per
-                 source mesh; materials carry only their names (BR_*): src/materials.js builds them
-  fixtures.glb   SM_Dome, SM_Strip, SM_Troffer, SM_ExitLeaf, SM_ExitHandle, SM_Water (each placed many times in JS)
-  pager.glb      the pager (copied as it is, textures embedded)
+Writes public/assets/:
+  level.glb      the static set (walls, floors, stairs, trim, basement, pool wing), Draco-compressed, each source
+                 mesh cut into CHUNK m tiles (nodes SM_Walls__2_-1: tile x, y in Blender's frame) so three.js can
+                 frustum-cull them; materials carry only their names (BR_*): src/materials.js builds them
+  fixtures.glb   the instanced props (SM_Prop_<kind>: door frames, outlets, signs, grilles... placed from layout.json's
+                 props), the light fittings, the swinging doors' leaves, the patient rooms' leaf (instanced), the break room
+                 (placed behind a different door each run), the water (each placed from layout.json in JS)
   layout.json    the fixtures, doors, pools, cameras (cm, Unreal's frame)
-  tex/*.jpg|png  the set's textures at web sizes, and generated concrete (the scans stayed on anubis)
-  audio/*        the pager's tones and the player's steps and breathing
+  tex/*.jpg|png  the set's textures at web sizes, and generated concrete
+
+pager.glb and audio/ in public/assets are the game's own copies (from the Unreal project, 2026-12-08); this leaves
+them alone.
 
 Frames: the FBXs are in Blender's frame (Unreal's (x, -y, z)); glTF turns that into (x, z, y), so in three.js a point
 of Unreal's (x, y, z) cm is (x, z, y) / 100 m.
@@ -18,26 +22,32 @@ of Unreal's (x, y, z) cm is (x, z, y) / 100 m.
 import os
 import shutil
 import subprocess
+import sys
 
 import bpy
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.dirname(HERE)
-SRC = os.path.join(os.path.dirname(WEB), "Backrooms", "Asset Drop")
-LEVEL = os.path.join(SRC, "Models", "Level0")
+LEVEL = os.path.join(WEB, "build", "level")
 OUT = os.path.join(WEB, "public", "assets")
 STATIC = ["SM_Walls", "SM_Floor", "SM_Ceiling", "SM_Trim", "SM_Details", "SM_Stairs", "SM_Rails", "SM_Basement",
           "SM_Pipes", "SM_PoolWing"]
-FIXTURES = ["SM_Dome", "SM_Strip", "SM_Troffer", "SM_ExitLeaf", "SM_ExitHandle", "SM_Water"]
+FIXTURES = ["SM_Dome", "SM_Strip", "SM_Troffer", "SM_ExitLeaf", "SM_ExitHandle", "SM_RoomLeaf", "SM_RoomHandle",
+            "SM_PatientLeaf", "SM_BreakShell", "SM_BreakRoom", "SM_BreakDetails", "SM_BreakSign", "SM_Water"]
+CHUNK = 24.0          # m: the static meshes' tiles
 # texture -> web size (colour maps as JPEG, normal maps as PNG)
 TEXTURES = {"T_Paint_C": 1024, "T_Paint_N": 1024, "T_FloorTile_C": 2048, "T_FloorTile_N": 1024,
-            "T_Tile_C": 1024, "T_Tile_N": 512, "T_Prints_C": 1024, "T_Water_N": 1024}
+            "T_Tile_C": 1024, "T_Tile_N": 512, "T_Prints_C": 1024, "T_Water_N": 1024,
+            "T_Block_C": 1024, "T_Block_N": 1024, "T_VCT_C": 1024}
 
 
 def import_fbx(names):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for n in names:
+        if not os.path.exists(os.path.join(LEVEL, n + ".fbx")):
+            print("WEB| (no %s)" % n)
+            continue
         before = set(bpy.data.objects)
         bpy.ops.import_scene.fbx(filepath=os.path.join(LEVEL, n + ".fbx"))
         new = [o for o in bpy.data.objects if o not in before]
@@ -48,10 +58,49 @@ def import_fbx(names):
         print("WEB| imported", n, len(new))
 
 
+def chunk(size=CHUNK):
+    """cut every mesh into size x size m tiles by its faces' centres (the level is ~100 m across, the fog hides
+    anything past ~45 m: three.js skips the tiles out of view). Each tile a copy of the mesh with the other faces
+    deleted, so normals, UVs and materials stay as they were"""
+    import bmesh
+    for ob in [o for o in bpy.data.objects if o.type == "MESH"]:
+        me = ob.data
+        n = len(me.polygons)
+        if not n:
+            continue
+        c = np.zeros(n * 3)
+        me.polygons.foreach_get("center", c)
+        c = c.reshape(-1, 3) @ np.array(ob.matrix_world.to_3x3()).T + np.array(ob.matrix_world.translation)
+        tx, ty = np.floor(c[:, 0] / size).astype(int), np.floor(c[:, 1] / size).astype(int)
+        keys = sorted(set(zip(tx.tolist(), ty.tolist())))
+        for kx, ky in keys:
+            keep = (tx == kx) & (ty == ky)
+            bm = bmesh.new()
+            bm.from_mesh(me)
+            bm.faces.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[f for f, k in zip(bm.faces, keep) if not k], context="FACES")
+            nm = me.copy()
+            bm.to_mesh(nm)
+            bm.free()
+            name = "%s__%d_%d" % (ob.name, kx, ky)
+            nm.name = name
+            no = bpy.data.objects.new(name, nm)
+            no.matrix_world = ob.matrix_world
+            bpy.context.scene.collection.objects.link(no)
+        print("WEB| %s: %d faces in %d tiles" % (ob.name, n, len(keys)))
+        bpy.data.objects.remove(ob)
+        bpy.data.meshes.remove(me)
+
+
 def export_glb(path, draco=True):
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_materials="EXPORT", export_image_format="NONE", export_yup=True,
                               export_apply=True, export_draco_mesh_compression_enable=draco,
-                              export_draco_mesh_compression_level=6, export_normals=True, export_texcoords=True)
+                              export_draco_mesh_compression_level=6, export_normals=True, export_texcoords=True,
+                              # 16 bits, not 14: a tile's positions are quantised over its longest side (a strip can
+                              # run 40 m), and at 14 bits that moved T-junctions ~2 mm off their edges: cracks
+                              export_draco_position_quantization=16,
+                              # the meshes' vertex colours (Col, and the FBX's copy) aren't used by the game
+                              export_vertex_color="NONE", export_all_vertex_colors=False)
     print("WEB| wrote %s (%.1f MB)" % (path, os.path.getsize(path) / 1e6))
 
 
@@ -110,42 +159,47 @@ def concrete(size=1024, seed=3):
     save_png("T_Concrete_N", (n[::-1] * 0.5 + 0.5), size)
 
 
+def shrink(src, dst, size):
+    """sips -Z's job in Blender (sips is macOS only): fit the longest side to size, PNG for .png, else JPEG at 85.
+    Loaded as Non-Color so the pixels are written back as they were read, with no colour transform."""
+    img = bpy.data.images.load(src)
+    img.colorspace_settings.name = "Non-Color"
+    w, h = img.size
+    k = size / max(w, h)
+    img.scale(max(1, round(w * k)), max(1, round(h * k)))
+    img.file_format = "PNG" if dst.endswith(".png") else "JPEG"
+    img.save(filepath=dst, quality=85)
+    bpy.data.images.remove(img)
+
+
 def textures():
     os.makedirs(os.path.join(OUT, "tex"), exist_ok=True)
     for name, size in TEXTURES.items():
         src = os.path.join(LEVEL, name + ".png")
         normal = name.endswith("_N")
         dst = os.path.join(OUT, "tex", name + (".png" if normal else ".jpg"))
-        args = ["sips", "-Z", str(size), src, "--out", dst]
-        if not normal:
-            args[1:1] = ["-s", "format", "jpeg", "-s", "formatOptions", "85"]
-        subprocess.run(args, check=True, capture_output=True)
+        if sys.platform == "darwin" and not os.environ.get("WEB_NO_SIPS"):
+            args = ["sips", "-Z", str(size), src, "--out", dst]
+            if not normal:
+                args[1:1] = ["-s", "format", "jpeg", "-s", "formatOptions", "85"]
+            subprocess.run(args, check=True, capture_output=True)
+        else:
+            shrink(src, dst, size)
     concrete()
     print("WEB| textures done")
 
 
-def copy_rest():
+def copy_layout():
     shutil.copy(os.path.join(LEVEL, "layout.json"), os.path.join(OUT, "layout.json"))
-    shutil.copy(os.path.join(SRC, "Models", "Pager", "Pager.glb"), os.path.join(OUT, "pager.glb"))
-    shutil.copy(os.path.join(SRC, "Models", "Pager", "Pager.json"), os.path.join(OUT, "pager.json"))
-    adir = os.path.join(OUT, "audio")
-    os.makedirs(adir, exist_ok=True)
-    wavs = [os.path.join(SRC, "Audio", f) for f in ("SW_Pager_Far.wav", "SW_Pager_Near.wav")]
-    pdir = os.path.join(SRC, "Audio", "Player")
-    wavs += [os.path.join(pdir, f) for f in sorted(os.listdir(pdir)) if f.endswith(".wav")]
-    for w in wavs:                          # AAC in .m4a: ~10 x smaller than WAV, plays in every browser
-        dst = os.path.join(adir, os.path.basename(w)[:-4] + ".m4a")
-        subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "128000", w, dst], check=True)
-    shutil.copy(os.path.join(pdir, "SW_Breath_Run.json"), os.path.join(adir, "SW_Breath_Run.json"))
-    print("WEB| copied layout, pager, %d sounds" % len(wavs))
 
 
 os.makedirs(OUT, exist_ok=True)
 import_fbx(STATIC)
 strip_materials()
+chunk()
 export_glb(os.path.join(OUT, "level.glb"))
-import_fbx(FIXTURES)
+import_fbx(FIXTURES + sorted(f[:-4] for f in os.listdir(LEVEL) if f.startswith("SM_Prop_") and f.endswith(".fbx")))
 strip_materials()
 export_glb(os.path.join(OUT, "fixtures.glb"), draco=False)
 textures()
-copy_rest()
+copy_layout()

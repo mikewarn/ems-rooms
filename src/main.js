@@ -8,34 +8,50 @@ import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh';
 import { loadWorld } from './world.js';
 import { Player, updateDoors } from './player.js';
 import { Sound } from './audio.js';
+import { TouchControls } from './touch.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
+const params = new URLSearchParams(location.search);
+const DEBUG = params.has('debug');                   // ?debug: runs without the pointer lock (scripted tests)
+// a phone or tablet (?touch forces it): touch controls, and a cheaper picture: render at 1 x (not the screen's 2-3 x),
+// half the real lights, smaller shadow maps, no bloom
+const TOUCH = params.has('touch') || (matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0);
+document.body.classList.toggle('touch', TOUCH);
+
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.02;       // the lights are in physical units (candela)
+renderer.info.autoReset = false;           // renderer.info counts a whole frame (shadows, every pass), reset in the loop
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x000000);
 scene.fog = new THREE.FogExp2(0x15130f, 0.045);       // the haze (Unreal: height fog 0.03, warm grey)
-const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 200);   // 95 deg across at 16:9
+const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 60);   // 95 deg across at 16:9; the
+                                                                                     // haze is black long before 60 m
+// a phone held sideways is wider than 16:9: keep it 95 deg across there rather than stretch further
+const fov = () => TOUCH && camera.aspect > 16 / 9
+  ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(47.5)) / camera.aspect)) : 80;
+camera.fov = fov();
+camera.updateProjectionMatrix();
 
 // the grade: bloom, then a vignette and grain (Unreal: bloom 0.5, vignette 0.35, grain 0.12)
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.4, 40);   // threshold in scene units (before the exposure)
 composer.addPass(bloom);
+bloom.enabled = !TOUCH;
 composer.addPass(new OutputPass());
 const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, underwater: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, underwater: { value: 0 }, dead: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float time; uniform float underwater; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float time; uniform float underwater; uniform float dead; varying vec2 vUv;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec3 c = texture2D(tDiffuse, vUv).rgb;
@@ -43,6 +59,7 @@ const grade = new ShaderPass({
       c *= 1.0 - 0.35 * smoothstep(0.2, 0.8, dot(d, d) * 2.2);
       c += (h(vUv * 917.0 + fract(time * 7.3)) - 0.5) * 0.045;
       c = mix(c, c * vec3(0.25, 0.6, 0.65), underwater);
+      c = mix(c, vec3(0.5, 0.025, 0.02) * (0.12 + 1.4 * dot(c, vec3(0.299, 0.587, 0.114))), dead);   // drained to dark red
       gl_FragColor = vec4(c, 1.0);
     }`,
 });
@@ -50,6 +67,7 @@ composer.addPass(grade);
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
+  camera.fov = fov();
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
@@ -57,23 +75,50 @@ addEventListener('resize', () => {
 
 const overlay = document.getElementById('overlay');
 const go = document.getElementById('go');
-const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Math.round(f * 100)}%`; });
+// ?propstest[=N[,K]]: a synthetic set of props in place of layout.props, to measure their instancing (propstest.js,
+// loaded only then)
+const propsTest = params.has('propstest') ? (await import('./propstest.js')).propsTest(params.get('propstest')) : null;
+const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Math.round(f * 100)}%`; },
+  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest });
 const player = new Player(camera, world, renderer.domElement);
 const sound = new Sound();
 let soundReady = null;
-player.onStep = (kind, wading) => sound.ctx && sound.step(kind, wading);
-player.onLand = () => sound.ctx && sound.land();
+player.onStep = (kind, wading) => sound.ready && sound.step(kind, wading);
+player.onLand = () => sound.ready && sound.land();
+player.onLocked = (kind) => sound.ready && sound.rattle(kind);
+world.newRun();
 player.update(0);
 renderer.compile(scene, camera);
 overlay.classList.remove('loading');
-go.textContent = 'Click to enter';
+go.textContent = TOUCH ? 'Tap to enter' : 'Click to enter';
+
+// touch: no pointer lock; the game runs while `playing` (the overlay's tap starts it, the pause button stops it)
+let playing = false;
+const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(false), onRestart: () => restart() });
+function setPlaying(on) {
+  playing = on;
+  document.body.classList.toggle('playing', on);
+  overlay.style.display = on ? 'none' : 'flex';
+  if (!on) {
+    touch.reset();
+    go.textContent = 'Tap to continue';
+  }
+  if (sound.ctx) on ? sound.ctx.resume() : sound.ctx.suspend();
+}
 
 overlay.addEventListener('click', async () => {
-  renderer.domElement.requestPointerLock();
+  if (TOUCH) {
+    setPlaying(true);
+    // fullscreen and landscape where the browser allows it (Android; iOS Safari has neither for a page)
+    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+      .then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+  } else renderer.domElement.requestPointerLock();
   soundReady ||= sound.init();
+  sound.ctx.resume();       // inside the tap: iOS only starts Web Audio from a user gesture
   await soundReady;
-  sound.ctx.resume();
+  if (!TOUCH || playing) sound.ctx.resume();
 });
+document.addEventListener('visibilitychange', () => { if (TOUCH && document.hidden && playing) setPlaying(false); });
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
@@ -81,35 +126,77 @@ document.addEventListener('pointerlockchange', () => {
   if (sound.ctx) locked ? sound.ctx.resume() : sound.ctx.suspend();
 });
 
-const wing = { x0: 6, x1: 44.4, z0: -32.4, z1: -7.8 };
 function room(p) {
+  const w = world.wing;
   if (p.y > -0.5) return 'hall';
-  return p.x > wing.x0 && p.x < wing.x1 && p.z > wing.z0 && p.z < wing.z1 ? 'pool' : 'basement';
+  return p.x > w.x0 && p.x < w.x1 && p.z > w.z0 && p.z < w.z1 ? 'pool' : 'basement';
 }
 
+// touching the pager: the controls stop, the picture drains to dark red, the card, its alert; then back at the start
+// with the break room somewhere else (a new run). R (or the touch ↻) starts a new run any time.
+const DEATH = 3.5;          // s from the touch to the new run
+const card = document.getElementById('dispatched');
+const black = document.getElementById('black');
+let diedAt = -1;            // performance.now() of the death, or -1
+const fade = (el, frames, ms, delay = 0) => {
+  for (const a of el.getAnimations()) a.cancel();
+  el.animate(frames, { duration: ms, delay, fill: 'forwards', easing: 'ease-in-out' });
+};
+function die() {
+  diedAt = performance.now();
+  player.vel.set(0, 0, 0);
+  player.moving = 0;
+  touch && touch.reset();
+  if (sound.ready) sound.dispatched(DEATH);
+  fade(card, [{ opacity: 0 }, { opacity: 1 }], 700, 450);
+  card.firstElementChild.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.06)' }],
+    { duration: DEATH * 1000, fill: 'forwards' });
+  setTimeout(() => fade(black, [{ opacity: 0 }, { opacity: 1 }], 450), (DEATH - 0.5) * 1000);
+  setTimeout(() => {
+    diedAt = -1;
+    for (const a of card.getAnimations({ subtree: true })) a.cancel();
+    restart();
+  }, DEATH * 1000);
+}
+function restart() {
+  if (diedAt >= 0) return;
+  player.respawn();
+  world.newRun();
+  fade(black, [{ opacity: 1 }, { opacity: 0 }], 700);
+}
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyR' && !e.repeat && (DEBUG || document.pointerLockElement === renderer.domElement)) restart();
+});
+
 const timer = new THREE.Timer();
-const DEBUG = new URLSearchParams(location.search).has('debug');   // ?debug: runs without the pointer lock
-if (DEBUG) overlay.style.display = 'none';
+if (DEBUG && TOUCH) setPlaying(true);
+else if (DEBUG) overlay.style.display = 'none';
 let t = 0;
 renderer.setAnimationLoop((now) => {
   timer.update(now);
   const dt = Math.min(timer.getDelta(), 1 / 20);
   t += dt;
-  const active = DEBUG || document.pointerLockElement === renderer.domElement;
-  if (active) player.update(dt);
+  const active = DEBUG || playing || document.pointerLockElement === renderer.domElement;
+  const dying = diedAt >= 0;
+  renderer.info.reset();
+  if (active && !dying) {
+    player.update(dt);
+    if (world.pager.touches(player.pos)) die();
+  }
+  grade.uniforms.dead.value = dying ? Math.min(1, (now - diedAt) / 800) : 0;
   updateDoors(world.doors, dt);
   world.update(t, dt, camera.position);
   const w = world.pools.find((q) => camera.position.x > q.x0 && camera.position.x < q.x1 &&
     camera.position.z > q.z0 && camera.position.z < q.z1 && camera.position.y < q.water);
   grade.uniforms.underwater.value = w ? 1 : 0;
   grade.uniforms.time.value = t;
-  if (active && sound.ctx) sound.update(dt, camera, player, world, room(player.pos));
+  if (active && sound.ready) sound.update(dt, camera, player, world, room(player.pos));
   composer.render();
   if (active) adapt(dt);
 });
 
 // a slow machine: drop the render resolution a step at a time while it runs under 40 fps
-const STEPS = [Math.min(devicePixelRatio, 1.5), 1, 0.75, 0.6];
+const STEPS = TOUCH ? [Math.min(devicePixelRatio, 1), 0.75, 0.6, 0.5] : [Math.min(devicePixelRatio, 1.5), 1, 0.75, 0.6];
 let level = 0;
 let frames = 0;
 let spent = 0;
@@ -125,4 +212,4 @@ function adapt(dt) {
   }
 }
 
-window.__game = { player, world, camera, renderer, scene, sound };   // for debugging from the console
+window.__game = { player, world, camera, renderer, scene, sound, touch, restart };   // for debugging from the console

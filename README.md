@@ -1,7 +1,8 @@
-# Backrooms Web
+# The EMS Rooms
 
-A browser version of the Backrooms level (Three.js), kept apart from the Unreal project in `../Backrooms`. Nothing here
-writes to that project; `tools/export_level.py` only reads its source meshes, textures and sounds.
+A first-person walk through a dark, abandoned hospital, in the browser (Three.js): the Backrooms level of the Unreal
+project in `../Backrooms`, kept apart from it. Nothing here writes to that project; `tools/export_level.py` only reads its
+source meshes, textures and sounds.
 
 ## Run it
 
@@ -10,34 +11,147 @@ npm install
 npm run dev          # http://localhost:5173 ; add ?debug to play without the mouse lock (scripted tests)
 ```
 
-Controls: WASD move, mouse look, Shift walk, Space jump, Esc to release the mouse.
+`?propstest[=N[,K]]` swaps layout.json's props for a synthetic set (`src/propstest.js`, loaded only then): fixture meshes
+re-exposed as 16 (K) test kinds on every hallway wall (every 0.6 m) and ceiling the rays find, ~15,000 on the current level
+(or N; the rays add ~2 s to the load), and a kind with no mesh (it warns); `__game.world.props.visible` toggles them, to compare draw calls and frame time.
+
+Controls: WASD move, mouse look, Shift walk, Space jump, R restart (a new run), Esc to release the mouse. On a phone or
+tablet (a coarse pointer with touch; `?touch` forces it anywhere): a stick where the left thumb lands (a little push
+walks, past 60 % of its reach runs), drag on the right half to look, JUMP, ↻ to restart, II to pause; the first tap
+starts the sound (iOS needs it) and asks for fullscreen and landscape where the browser allows (Android).
 
 ## Rebuild the assets (after the Unreal project's meshes change)
 
 ```
-npm run export       # Blender headless, ~30 s -> public/assets/
+npm run export       # Blender headless: the level ~5 s, then the assets ~5 s -> public/assets/
 ```
 
-- `level.glb` (Draco): Level 0's hospital wing, the stairwells, the basement and the pool wing (make_level0.py's FBXs).
-  Materials only carry their slot names; `src/materials.js` rebuilds them from setup_backrooms.py's table.
-- `fixtures.glb`: the light fittings, the exit doors, the water, placed from `layout.json` in `src/world.js`.
+- `level.glb` (Draco): Level 0's hospital wing, the stairwells, the basement and the pool wing, each mesh in tiles
+  (`SM_Walls__2_3`; three.js culls them one by one). The player collides with `SM_Walls`, `SM_Floor`, `SM_Ceiling`,
+  `SM_Stairs`, `SM_Basement`, `SM_PoolWing` and `SM_Rails` (trim, details and pipes are only drawn). Materials only carry
+  their slot names; `src/materials.js` rebuilds them (from setup_backrooms.py's table, plus the web version's own
+  slots); a slot it doesn't know warns once in the console and renders grey.
+- `fixtures.glb`: the light fittings, the exit doors, the patient rooms' leaves (`SM_PatientLeaf`, instanced at
+  `room_doors`), the props (`SM_Prop_<kind>`, the small fittings that repeat: instanced at `layout.json`'s `props`, in
+  their frames as `room_doors`', one InstancedMesh per kind and material slot for the whole level, holding only the
+  instances within 30 m of the camera (16-18 m for the small kinds: outlets, plaques, sprinklers, corner guards,
+  detectors; `PROP_REACH`, `PROP_SMALL`), gathered again each time it has moved 2 m; a frame that isn't level,
+  right-angled and right-handed warns; drawn only, no collision, no shadows of their own; a kind with no mesh warns
+  once), the EMS break room (`SM_BreakShell`, `SM_BreakRoom`, `SM_BreakDetails`, `SM_BreakSign`, in the room's
+  own frame) and its swinging door (`SM_RoomLeaf`), the water; placed from `layout.json` in `src/world.js` (lights by
+  `at` and `yaw`; doors by `exit_doors` / `room_doors`; `locked_doors` are only faces to rattle; `wing_cm` is the pool
+  wing, for the reverb). An older `layout.json` with one fixed `break_door` (the room in `level.glb`) still works.
 - `pager.glb`, `layout.json`, the textures (web sizes) and the sounds (AAC). The basement's concrete is generated
   here: the Poly Haven scans the Unreal level uses aren't on this Mac or on anubis any more.
 
 ## What it does, against the Unreal level
 
 - The same set and layout; Unreal's frame (x, y, z) cm is three.js's (x, z, y) / 100 m.
-- Lights: every fixture is drawn (instanced); the 6 lit fixtures nearest the player get real shadowed lights (shadows
-  re-rendered only when a light moves to another fixture). Flicker is Unreal's `flicker()`. Physical units, exposure 0.02.
+- Lights: every fixture is drawn (instanced); 8 real shadowed lights go to the nearest lit fixtures the player can see
+  (rays from the eye to the fixture and to the floor under it, a few fixtures a frame; one out of sight, or on the other
+  storey, ranks far down), and a light stays on its fixture while it's still chosen: a shadow is re-rendered only when a
+  light moves, or a door near it swings. A faint hemisphere fill stands in for Lumen's bounce, so the walls between the
+  working lights stay just readable. Flicker is Unreal's `flicker()`. Physical units, exposure 0.02.
 - The player: a capsule against the set (three-mesh-bvh), 5.2 m/s run, eyes 1.70 m, stairs, jumping, swimming in the
-  deep pools, wading the flooded ones; the two exit doors swing both ways when pushed, 88 deg stop, a closer.
+  deep pools, wading the flooded ones; the exit doors and the break room's door swing both ways when pushed, 88 deg
+  stop, a closer. Walking into a locked door rattles its handle (synthesised: a patient room's latch, or a utility
+  room's heavy steel door).
+- Runs: each run (the load, a death, R) puts the break room behind a random `candidate` patient room's door, never the
+  last run's (kept in `localStorage` `emsrooms.breakDoor`): its closed leaf hides, the swinging one hangs 2.25 cm back
+  in the doorway, the room and its two lit domes move there, and a small second collider (the room's shell and
+  furniture, boxes filling the other candidates' doorways) is rebuilt; the player and the light checks use both.
+- The pager doesn't move, but touching it (within 0.7 m of its axis) kills you: the controls stop, the picture drains
+  to dark red, "YOU'VE BEEN DISPATCHED." over its alert tone, and 3.5 s later you're back at the start in a new run.
 - Sound: the pager's page / alert crossfade by distance (16 m range), muffled through walls and floors; footsteps,
   landing, breathing (the running breath gets heavier the longer you run, and stays heavy for a while after);
   hallway / basement / pool reverb.
-- A slow machine drops its render resolution in steps while under 40 fps.
+- A slow machine drops its render resolution in steps while under 40 fps. Phones and tablets start lower: 1 x pixel
+  ratio, 4 real lights with 256 px shadow maps, no bloom, and a landscape screen is kept 95 deg across.
 
 Not in it yet: the player's visible body (Unreal's template mannequin isn't exported), the pager chasing you, any goal
-or ending, touch controls for phones.
+or ending other than dying.
+
+## Status and handoff
+
+Kept current for whoever picks this up next (another agent or a person). Last updated 2026-12-08. Nothing has been
+committed since the first commit (`0d81376`): all of this is in the working tree.
+
+Done (2026-12-08):
+- The level is built here, in Blender (`tools/make_level.py`, `meshkit.py`, `break_room.py`), forked from the Unreal
+  project's make_level0.py. Each storey is about twice as wide each way (user: "make the entire thing larger with more
+  hallways to run through"): the upstairs is 96 m square, the basement is a grid of hallways with locked utility rooms,
+  and the pool wing is bigger. Counts: 180 wall runs upstairs and 217 in the basement; 318 patient rooms' doors (166 with
+  space behind them, the break room's candidates); 584 locked doors; 586 light fixtures (120 on, 36 flickering).
+- The break room goes behind a random candidate door each run (the load, a death, R), never the last run's.
+- Touch controls (`src/touch.js`), on phones and tablets or with `?touch`.
+- The desktop copy and the cross-platform Blender launcher (see the next section).
+- The build ran out of memory (17 GB, swapping onto the Mac's internal disk). The cause was the loop that places the
+  basement's utility doors: at a dead end it walked backwards for ever. That's fixed. The fittings that repeat hundreds
+  of times are now props (below), and per-door lettering is flat. `npm run level` takes ~5 s with a ~1.6 GB peak,
+  `npm run assets` ~5 s.
+- `tools/meshkit.py` (the mesh builder) was rewritten for speed and memory: flat typed arrays instead of lists of
+  tuples, faces re-wound in numpy batches, bevelled boxes from a cached unit, text through `Object.to_mesh()` with a
+  capped cache (no scene or depsgraph). 5-20 x faster per call, ~1/6 the memory per face; its output is the same (bit
+  for bit, but for bevels off by float32 rounding; `meshkit.BEVEL_CACHE = False` gives the exact bmesh path). New:
+  `append`, `clear`, `remap_materials`, `prune_materials`, `nverts` / `nfaces`; `mb.verts` / `mb.faces` are gone.
+  The build's peak is now `smooth_build("SM_Trim")`'s weld (~0.8 KB a face): keep SM_Trim small, or split it.
+- The glTFs carry no vertex colours (the game never used them): fixtures.glb 3.7 -> 2.8 MB.
+- Props: door frames, plaques and switches, outlets, sanitisers, sconces, prints, ceiling grilles, smoke detectors,
+  sprinklers, corner guards, utility doors, sign plates and electrical panels are each built once (`SM_Prop_<kind>`,
+  16 kinds) and placed 2,493 times from `layout.json`'s `props`. The game draws them as one InstancedMesh per kind
+  and slot for the whole level, holding the ones within ~30 m (see `fixtures.glb` above): +31 draw calls and
+  0.4-0.8 ms a frame on the M4 at every view tried (drawn per 24 m tile they had cost ~+270 calls and ~+5 ms).
+  - To add a kind: write a `@prop()` builder `fn(run, t, z)` in make_level.py that draws it at `t` on a wall run with
+    the `trim` / `flat` builders (it's called once, on the run `PR`, at t 0, floor z 0). Place it with
+    `put(kind, run, t, z)` on a wall, or `put_at(kind, origin, quarter_turns)` on the ceiling or at a corner.
+  - Text that differs per door (room numbers, stencils, labels) stays in `SM_Details`.
+
+Quality pass (2026-12-08, a helper in the browser pane, then the fixes):
+- Passed: every prop on its wall or ceiling (ray-checked), frames round all 318 doors; the break room moved on each of
+  seven restarts, never twice in a row, the room lit and walkable, the other candidates' doorways plugged and rattling;
+  death drains to red, shows the card and starts a new run; touch controls on a 375 x 812 phone emulation (stick, look,
+  JUMP, restart) with no console errors; the `?propstest` set (~15,000) still runs.
+- Fixed in the level: dark stretches (108 of 433 hallway spots too dark to read; 86 with no lit fixture within 40 m).
+  The random lit fixtures used to be spread out in a straight line, which left whole hallways dark (the light doesn't
+  turn corners); `light_states` now picks them so every fixture has a lit one within `REACH` (10.8 m upstairs, 12 m in
+  the basement) down its own hallway: 74 of 299 domes lit, 56 of 132 strips (it was 34 and 40). Two grilles crossed at
+  each junction (two hallways' domes had the same midpoint) and grilles between two hallways' domes: one per spot, in a
+  hallway. A sprinkler hung outside the building past a hallway's end. Dotted cracks in the ceiling at junctions
+  (T-junctions moved by Draco's 14-bit quantisation): the floors' and ceilings' strips overlap 4 mm (`PAD_SEAM`) and
+  positions are quantised to 16 bits (level.glb 1.6 -> 1.9 MB).
+- Fixed in `src/materials.js`: stainless (kick plates, corner guards, handles, chrome) read near-black between the
+  lights, since three.js lights a fully metallic surface only by reflection and there's no environment map; metalness is
+  capped at 0.7.
+- Not checked: a real phone. The emulation drew 160-210 calls and ~1.6 M triangles; a phone's GPU is much slower, and
+  the triangles are the number to watch (the hidden pane gave no real frame rate).
+
+Watch out:
+- Measure Blender's memory with `top -l 1 -pid PID -stats mem`. That counts compressed memory; `ps`'s RSS showed
+  2-3 GB while the real figure was 17. If a build grows past a few GB, stop it: the swap goes to the Mac's internal
+  disk, not to EDIT DRIVE.
+- `make_level.py` writes only `build/level/`, and `export_level.py` only `public/assets/`. Nothing here writes to
+  `../Backrooms`.
+
+Next (not started): the items under "Not in it yet" above. Once the work settles, copy this folder to the desktop
+again.
+
+## On the Windows desktop (anubis)
+
+The drive this folder lives on (EDIT DRIVE) is APFS, which Windows can't read, so the desktop has its own copy:
+`C:\Render\BackroomsWeb` (copied 2026-12-08 with `.git`, `build/` and the uncommitted work, without `node_modules/` and
+`dist/`). Node.js LTS is installed there (winget, `C:\Program Files\nodejs`); `npm install` and `npm run build` work.
+`npm run level` / `assets` / `export` go through `tools/blender.mjs`, which finds Blender on either system
+(`$BLENDER`, else `/Applications/Blender.app` on the Mac, else the newest `C:\Program Files\Blender Foundation\*`),
+and `export_level.py` resizes textures with `sips` on the Mac and with Blender elsewhere (checked the same: sizes
+equal, colours within 0.2 %; Blender's JPEGs are ~40 % smaller at the same "85", 40-50 dB PSNR against the source
+where sips's are 43-54, no visible difference). The desktop has Blender 5.3.1 (the Mac 5.1.1); `npm run assets` there,
+checked 2026-12-08 against the Mac's run of the same scripts: the same meshes, vertices, node and material names, and
+the same fixtures.glb / layout.json; level.glb is 4 % smaller (the newer Draco). The project needs nothing from
+`../Backrooms` there.
+
+The two copies don't sync themselves: work in one place at a time and carry the changes across, e.g. from the Mac
+`tar -cf - --exclude node_modules --exclude dist -C .. BackroomsWeb | ssh anubis "tar -xf - -C C:/Render"` (it
+overwrites the desktop's files), or commit and pull through a git remote once there is one.
 
 ## Publish
 

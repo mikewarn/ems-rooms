@@ -2,29 +2,87 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Backrooms</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>The EMS Rooms</title>
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Courier New", monospace; }
     canvas { display: block; }
     #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      background: rgba(0, 0, 0, 0.82); color: #d8d4c4; text-align: center; cursor: pointer; user-select: none; }
+      background: rgba(0, 0, 0, 0.82); color: #d8d4c4; text-align: center; cursor: pointer; user-select: none; z-index: 3; }
     #overlay h1 { font-size: 42px; letter-spacing: 0.3em; margin: 0 0 18px; font-weight: normal; }
     #overlay p { margin: 6px 0; opacity: 0.75; font-size: 14px; }
+    #overlay .hint { opacity: 0.45; font-style: italic; }
     #overlay .go { margin-top: 26px; font-size: 18px; opacity: 1; }
     #overlay.loading .go { opacity: 0.4; }
     #crosshair { position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 2px;
       background: rgba(255, 255, 255, 0.35); pointer-events: none; }
+
+    /* phones and tablets (main.js sets body.touch; body.playing while the game runs) */
+    .touch-only, .rotate, #touch, #rotate { display: none; }
+    body.touch .touch-only { display: block; }
+    body.touch .desk-only { display: none; }
+    body.touch { position: fixed; inset: 0; touch-action: none; overscroll-behavior: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+    body.touch #overlay { padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right))
+      env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left)); }
+    body.touch #overlay h1 { font-size: clamp(24px, 7vmin, 42px); letter-spacing: 0.22em; margin-bottom: 2.5vmin; }
+    body.touch #overlay p { font-size: clamp(12px, 3.6vmin, 15px); margin: 1vmin 0; }
+    body.touch #overlay .go { font-size: clamp(16px, 5vmin, 20px); margin-top: 4vmin; padding: 10px 26px;
+      border: 1px solid rgba(216, 212, 196, 0.35); border-radius: 4px; }
+    body.touch.playing #touch { display: block; }
+    #touch { position: fixed; inset: 0; z-index: 2; touch-action: none; }
+    #stick { display: none; position: absolute; left: 0; top: 0; width: 120px; height: 120px; margin: -61px 0 0 -61px;
+      border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04); pointer-events: none; }
+    #stick div { position: absolute; left: 34px; top: 34px; width: 52px; height: 52px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.2); }
+    #jump, #pause, #restart { position: absolute; display: flex; align-items: center; justify-content: center; touch-action: none;
+      color: rgba(216, 212, 196, 0.7); border: 1px solid rgba(216, 212, 196, 0.25); background: rgba(0, 0, 0, 0.25); }
+    #jump { width: 68px; height: 68px; border-radius: 50%; font-size: 11px; letter-spacing: 0.15em;
+      right: calc(28px + env(safe-area-inset-right)); bottom: calc(28px + env(safe-area-inset-bottom)); }
+    #jump.down { background: rgba(216, 212, 196, 0.18); }
+    #pause, #restart { width: 40px; height: 40px; border-radius: 6px; font-size: 13px; letter-spacing: 0.1em;
+      right: calc(14px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); }
+    #restart { right: calc(64px + env(safe-area-inset-right)); font-size: 20px; letter-spacing: 0; }
+    @media (orientation: portrait) {   /* held upright: suggest sideways (under the buttons), don't insist */
+      body.touch .rotate { display: block; }
+      body.touch.playing #rotate { display: block; position: fixed; z-index: 2; left: 0; right: 0; pointer-events: none;
+        top: calc(66px + env(safe-area-inset-top)); text-align: center; font-size: 12px; color: rgba(216, 212, 196, 0.6);
+        animation: fade 6s forwards; }
+    }
+    @keyframes fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+
+    /* the death card (main.js): the picture drains to dark red (the grade), a black band, the line, growing a little */
+    #dispatched { position: fixed; left: 0; right: 0; top: 50%; height: 36vh; margin-top: -18vh; z-index: 2; opacity: 0;
+      display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.9); pointer-events: none; }
+    #dispatched p { margin: 0; text-align: center; color: #8c0b0b; letter-spacing: 0.03em;
+      font: bold clamp(30px, 8.5vmin, 92px)/1.05 "Times New Roman", Times, serif;
+      text-shadow: 0 0 0.06em rgba(255, 40, 30, 0.55), 0 0 0.35em rgba(200, 10, 10, 0.55); }
+    #black { position: fixed; inset: 0; z-index: 2; background: #000; opacity: 0; pointer-events: none; }
   </style>
 </head>
 <body>
   <div id="overlay" class="loading">
-    <h1>BACKROOMS</h1>
-    <p>W A S D move &middot; mouse look &middot; Shift walk &middot; Space jump</p>
+    <h1>THE EMS ROOMS</h1>
+    <p class="desk-only">W A S D move &middot; mouse look &middot; Shift walk &middot; Space jump &middot; R restart</p>
+    <p class="touch-only">left thumb move &middot; right thumb look<br>push further to run</p>
     <p>Find the stairs. Don't go near it.</p>
+    <p class="hint">Somewhere, the coffee's still warm.</p>
+    <p class="rotate">(better held sideways)</p>
     <p class="go" id="go">Loading&hellip;</p>
   </div>
   <div id="crosshair"></div>
+  <div id="touch">
+    <div id="stick"><div></div></div>
+    <div id="jump">JUMP</div>
+    <div id="restart">&#x21bb;</div>
+    <div id="pause">II</div>
+  </div>
+  <div id="dispatched"><p>YOU'VE BEEN<br>DISPATCHED.</p></div>
+  <div id="black"></div>
+  <div id="rotate">turn sideways for a wider view</div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
