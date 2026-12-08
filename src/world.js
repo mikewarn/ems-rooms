@@ -9,6 +9,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshBVH, StaticGeometryGenerator } from 'three-mesh-bvh';
 import { materialFor, glowMaterial, LENS, GLOW } from './materials.js';
 import { flicker } from './flicker.js';
+import { makePager } from './pager.js';
 
 export const u2t = (p) => new THREE.Vector3(p[0] / 100, p[2] / 100, p[1] / 100);
 
@@ -29,15 +30,16 @@ const UP = new THREE.Vector3(0, 1, 0);
 // what the player walks on and into (level.glb's nodes, split into tiles <name>__<i>_<j>); trim, details, pipes aren't
 const SOLID = new Set(['SM_Walls', 'SM_Floor', 'SM_Ceiling', 'SM_Stairs', 'SM_Basement', 'SM_PoolWing', 'SM_Rails']);
 const PLUG = { h: 2.1, depth: 0.3 };    // m: what fills a closed candidate's doorway, from the wall's face back into it
-const TOUCH = 0.7;          // m from the pager's axis to the player's: touching it
 const LAST_DOOR = 'emsrooms.breakDoor';
 // the props: drawn within reach of the camera (the haze hides 84 % at 30 m); the small ones nearer
 const PROP_REACH = 30;      // m
 const PROP_SMALL = { Outlet: 16, PlaqueSwitch: 16, Sprinkler: 16, CornerGuard: 16, Detector: 18 };    // m, by kind
 const PROP_REFILL = 2;      // m the camera moves before the props within reach are gathered again
 
-// propsTest (main.js, ?propstest only): makes a synthetic layout.props, see propstest.js
-export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, shadowSize = 512, propsTest = null } = {}) {
+// propsTest (main.js, ?propstest only): makes a synthetic layout.props, see propstest.js. lockBreakDoor (phones and
+// tablets): the break room's door stays shut until the player checks it (doorcheck.js, world.unlockBreakDoor)
+export async function loadWorld(scene, onProgress,
+  { realLights = POOL_SIZE, shadowSize = 512, propsTest = null, lockBreakDoor = false } = {}) {
   const manager = new THREE.LoadingManager();
   manager.onProgress = (_u, done, total) => onProgress?.(done / total);
   const gltf = new GLTFLoader(manager);
@@ -245,40 +247,29 @@ export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, sha
     door: d.door,
   }));
 
-  // ---- the pager: 19 x real size, hovering, its face to the hero camera, turned 10 deg (as in build_level)
-  const pg = layout.pager;
-  const P = pager.scene;
-  P.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  P.scale.setScalar(pg.scale);
-  const yaw = THREE.MathUtils.degToRad(pg.yaw);
-  const right = new THREE.Vector3(-Math.sin(yaw), 0, Math.cos(yaw));
-  const face = new THREE.Vector3(-Math.cos(yaw), 0, -Math.sin(yaw));
-  const pagerQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, new THREE.Vector3(0, 1, 0), face));
-  P.quaternion.copy(pagerQ);
-  const pagerBase = u2t(pg.at_cm).add(new THREE.Vector3(0, pg.hover_cm / 100, 0));
-  P.position.copy(pagerBase);
-  scene.add(P);
-  const pagerBox = new THREE.Box3().setFromObject(P);
-  // its glow (else it's a black slab in the dark, like LS_Dispatched's)
-  const glow = new THREE.PointLight(0x8fb4ff, 1.2, 4, 2);
-  glow.position.copy(pagerBase).add(new THREE.Vector3(0, 1.1, 0)).addScaledVector(face, 0.9);
-  scene.add(glow);
-
   const cam = layout.cameras.CAM_Hero;
   const start = { pos: u2t(cam[0]), look: u2t(cam[1]) };
+
+  // ---- the pager: 19 x real size, hovering; it hunts the player (pager.js: a random spot each run, then along the
+  // hallways at 1 / 1.5 of the player's run). Its glow: else it's a black slab in the dark, like LS_Dispatched's
+  const P = pager.scene;
+  P.traverse((o) => { if (o.isMesh) o.receiveShadow = true; });
+  P.scale.setScalar(layout.pager.scale);
+  scene.add(P);
+  const glow = new THREE.PointLight(0x8fb4ff, 1.2, 4, 2);
+  scene.add(glow);
+  const hunter = makePager({ layout, model: P, glow, box: new THREE.Box3().setFromObject(P),    // (at the origin)
+    start: start.pos.clone().setY(0) });
 
   const w = layout.wing_cm || [600, 4440, -3240, -780];
   const world = {
     scene, collider, runCollider, doors, locked, pools, start,
     props: props.group,     // the props' InstancedMeshes (SM_Prop_<kind>__<slot>); userData: counts per kind, drawn
     wing: { x0: w[0] / 100, x1: w[1] / 100, z0: w[2] / 100, z1: w[3] / 100 },    // the pool wing (in the basement)
-    pager: {
-      obj: P, base: pagerBase, center: pagerBase.clone().add(new THREE.Vector3(0, 1.0, 0)),
-      // the player's feet at p: inside its height, within TOUCH of its axis (it has no collision: you'd walk into it)
-      touches: (p, height = 1.8) => Math.hypot(p.x - pagerBase.x, p.z - pagerBase.z) < TOUCH &&
-        p.y < pagerBox.max.y && p.y + height > pagerBox.min.y,
-    },
-    breakDoor: null,
+    pager: hunter,          // obj, center, touches(feet), spawn(feet), chase(dt, feet), pose(t)
+    breakDoor: null,        // the room_doors id the break room is behind this run
+    doorFaces: locked,      // every door's face that doesn't open by itself, the break room's too (doorcheck.js)
+    breakLocked: () => !!breakDoor?.locked,
   };
 
   // can the eye see this point? the set, this run's walls, then the doors' leaves
@@ -306,9 +297,6 @@ export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, sha
     }).sort((a, b) => a[1] - b[1]).slice(0, realLights).map((a) => a[0]);
   };
 
-  const tmp = new THREE.Vector3();
-  const sway = new THREE.Quaternion();
-  const right0 = new THREE.Vector3(0, 0, 1);       // its own face axis: a roll side to side
   let rankIn = 0;
   let next = 0;
   const last = new THREE.Vector3(1e9, 0, 0);
@@ -318,6 +306,7 @@ export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, sha
   const roomQ = new THREE.Matrix4();
   let chosen = null;
   world.newRun = () => {
+    hunter.spawn(start.pos.clone().setY(0));
     if (!runCollider || !candidates.length) return;
     let prev = null;
     try { prev = localStorage.getItem(LAST_DOOR); } catch { /* private mode: any door */ }
@@ -334,6 +323,8 @@ export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, sha
     chosen = d;
     world.breakDoor = d.id;
     hang(breakDoor, d, BR.leaf_inset_cm);
+    breakDoor.locked = lockBreakDoor;
+    breakDoor.openTo = 0;
 
     // the room behind it
     const xa = axis(d.x_axis);
@@ -370,6 +361,15 @@ export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, sha
 
     // its handle doesn't rattle any more; the last one's does
     world.locked = locked.filter((L) => L.door !== d.id);
+  };
+  // the break room's door, checked (doorcheck.js): it unlocks and swings open, into the room, and stays open
+  world.unlockBreakDoor = () => {
+    if (!breakDoor) return;
+    breakDoor.locked = false;
+    const xa = axis(chosen.x_axis);
+    const into = xa.clone().applyAxisAngle(UP, 0.5).dot(axis(chosen.y_axis)) < 0 ? 1 : -1;  // + turns the leaf inward?
+    breakDoor.openTo = into * 1.35;
+    breakDoor.vel = into * 2.0;
   };
   world.update = (t, dt, eye) => {
     // which fixtures the eye can see: a few a frame, all at once after a jump (the start, a respawn)
@@ -408,9 +408,7 @@ export async function loadWorld(scene, onProgress, { realLights = POOL_SIZE, sha
     for (const f of flickering) f.mat.emissiveIntensity = GLOW[f.kind] * flicker(t, f.L.phase);
     props.update(eye);
 
-    // the pager: a slow bob and sway
-    P.position.copy(pagerBase).add(tmp.set(0, Math.sin(t * 0.9) * 0.05, 0));
-    P.quaternion.copy(pagerQ).multiply(sway.setFromAxisAngle(right0, Math.sin(t * 0.6) * 0.015));
+    hunter.pose(t);         // where it's got to, bobbing and swaying
   };
   return world;
 }

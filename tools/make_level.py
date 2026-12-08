@@ -406,6 +406,28 @@ def domes():
     return out
 
 
+def nav_rects():
+    """the walkable floor as rectangles (x0, x1, y0, y1, the floor's z at x0, at x1), for the game's pager to find its
+    way along (user, 2026-12-08: it chases the player): Level 0's hallways, the basement's, the pool wing's corridors,
+    rooms and doors (over its pools too: it hovers), and each stairwell: its exit door's opening, the landing, the
+    flight (a ramp down along x), the foot, the doorway into the basement. The game joins two that touch or overlap at
+    the same height (src/pager.js)"""
+    out = [(a, b, c, d, 0.0, 0.0) for a, b, c, d in HALLS]
+    out += [(a, b, c, d, BF, BF) for a, b, c, d in B_HALLS + WING_OPEN + WING_DOORS]
+    W = SHAFT_WT
+    for sx0, sx1, sy0, sy1 in SHAFTS:
+        w0, w1 = sy0 + W, sy1 - W
+        c = (w0 + w1) / 2
+        x_top = sx0 + W + LANDING                   # the first riser (as the stairs' build)
+        x_foot = x_top + (RISERS - 1) * RUN         # the foot of the last
+        out += [(sx0, sx0 + W, c - EXIT_W / 2, c + EXIT_W / 2, 0.0, 0.0),
+                (sx0 + W, x_top, w0, w1, 0.0, 0.0),
+                (x_top, x_foot, w0, w1, 0.0, BF),
+                (x_foot, sx1 - W, w0, w1, BF, BF),
+                (sx1 - W, sx1, c - 0.5, c + 0.5, BF, BF)]
+    return out
+
+
 class Wing:
     """the pool wing's cells (CS square): open or solid, each open one's floor and ceiling heights, which pool it's in
     (-1: deck), whether it's coping (deck next to a pool, raised COPING)"""
@@ -1819,6 +1841,8 @@ def main():
         # wall, left to right facing it; y out of its face; z up)
         "props": [{"kind": k, "hinge_cm": cm(*o), "x_axis": [round(v, 6) for v in xa], "y_axis": [round(v, 6) for v in ya]}
                   for k, o, xa, ya in props],
+        # the walkable floor, for the pager's way to the player: rectangles (x0, x1, y0, y1, the floor at x0, at x1; cm)
+        "nav_cm": [cm(*r) for r in nav_rects()],
     }
     with open(os.path.join(OUT, "layout.json"), "w") as fh:
         json.dump(layout, fh, indent=1)

@@ -17,8 +17,9 @@ re-exposed as 16 (K) test kinds on every hallway wall (every 0.6 m) and ceiling 
 
 Controls: WASD move, mouse look, Shift walk, Space jump, R restart (a new run), Esc to release the mouse. On a phone or
 tablet (a coarse pointer with touch; `?touch` forces it anywhere): a stick where the left thumb lands (a little push
-walks, past 60 % of its reach runs), drag on the right half to look, JUMP, ↻ to restart, II to pause; the first tap
-starts the sound (iOS needs it) and asks for fullscreen and landscape where the browser allows (Android).
+walks, past 60 % of its reach runs), drag on the right half to look, JUMP, ↻ to restart, II to pause, stand at a door
+to try it (below); the first tap starts the sound (iOS needs it) and asks for fullscreen where the browser allows
+(Android). Held either way up: the view and the controls follow the screen as it turns.
 
 ## Rebuild the assets (after the Unreal project's meshes change)
 
@@ -60,16 +61,31 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   last run's (kept in `localStorage` `emsrooms.breakDoor`): its closed leaf hides, the swinging one hangs 2.25 cm back
   in the doorway, the room and its two lit domes move there, and a small second collider (the room's shell and
   furniture, boxes filling the other candidates' doorways) is rebuilt; the player and the light checks use both.
-- The pager doesn't move, but touching it (within 0.7 m of its axis) kills you: the controls stop, the picture drains
-  to dark red, "YOU'VE BEEN DISPATCHED." over its alert tone, and 3.5 s later you're back at the start in a new run.
+- The pager hunts you (`src/pager.js`, user 2026-12-08: the player 1.5 x faster than it). Each run it appears at a
+  random spot in a hallway, 35-110 m from the start by the hallways and never within 18 m in a straight line, and
+  heads for you at once at 3.47 m/s (the run's 5.2 / 1.5; walking, 1.9, or swimming, 2.6, it gains on you). It finds
+  its way on `layout.json`'s `nav_cm` (from make_level.py's `nav_rects()`: every hallway, the basement's and the pool
+  wing's, and each stairwell as its landing, a ramp down the flight and the foot), rectangles joined where they share
+  0.6 m or more at the same height, by the shortest path through those joins (recomputed every 0.35 s, cutting the
+  corner when it can); it glides through doors and hovers over water. If you're somewhere off its map (a patient room,
+  the break room, a pool), it goes to the nearest hallway spot and waits there. It faces you within 9 m, else the way
+  it's going. Touching it (within 0.7 m of its axis) kills you: the controls stop, the picture drains to dark red,
+  "YOU'VE BEEN DISPATCHED." over its alert tone, and 3.5 s later you're back at the start in a new run, it somewhere
+  new.
+- Door check, on phones and tablets (`src/doorcheck.js`, user 2026-12-08): no pushing; stand in front of a door
+  (within 1.2 m of it, facing it or not) and a bar fills for 1.5 s under "CHECKING". The break room's door: "UNLOCKED",
+  a click, and it swings open into the room. Any other: "LOCKED / keep looking" and the handle rattles. Step away to
+  try the same door again. On a computer the break room's door isn't locked: you find it by pushing doors.
 - Sound: the pager's page / alert crossfade by distance (16 m range), muffled through walls and floors; footsteps,
   landing, breathing (the running breath gets heavier the longer you run, and stays heavy for a while after);
   hallway / basement / pool reverb.
 - A slow machine drops its render resolution in steps while under 40 fps. Phones and tablets start lower: 1 x pixel
-  ratio, 4 real lights with 256 px shadow maps, no bloom, and a landscape screen is kept 95 deg across.
+  ratio, 4 real lights with 256 px shadow maps, no bloom. The view is 80 deg tall (95 across at 16:9); a phone held
+  sideways (wider than 16:9) keeps 95 across, and a screen held upright opens up (at most 100 deg tall) to keep ~65
+  across.
 
-Not in it yet: the player's visible body (Unreal's template mannequin isn't exported), the pager chasing you, any goal
-or ending other than dying.
+Not in it yet: the player's visible body (Unreal's template mannequin isn't exported), any goal or ending other than
+dying (reaching the break room is only a place the pager can't follow into).
 
 ## Status and handoff
 
@@ -106,6 +122,19 @@ Done (2026-12-08):
     `put(kind, run, t, z)` on a wall, or `put_at(kind, origin, quarter_turns)` on the ceiling or at a corner.
   - Text that differs per door (room numbers, stencils, labels) stays in `SM_Details`.
 
+Done (2026-12-08, later):
+- The pager chases (see What it does). Checked: 42 of 42 simulated chases to random hallway spots arrived (12-30 s),
+  none leaving its map; live, it came up the stairwell behind A's end, through the exit door and down A, and from 4 m
+  it caught a standing player in ~1 s and the card showed; a new run respawned it.
+- The phones' door check. Checked (`?touch`, 375 x 812): a wrong door shows CHECKING with the bar at 20 / 47 / 80 % at
+  0.3 / 0.7 / 1.2 s, then LOCKED; the right one stays shut against walking into it until checked, then UNLOCKED, swings
+  77 deg into the room within 2 s, and the player walks 2 m in.
+- Either way up on phones: the landscape lock and the "turn sideways" hints are gone, the view opens up when upright.
+  The full-screen embed for Squarespace (see Publish), checked on a mock page with a transformed section: the game
+  covers the whole screen upright and sideways, the page underneath can't scroll.
+- Test note: the browser pane's screenshots hide the page for a moment, which pauses a touch game (it pauses when the
+  tab is hidden); block `visibilitychange` in the test page to screenshot it playing.
+
 Quality pass (2026-12-08, a helper in the browser pane, then the fixes):
 - Passed: every prop on its wall or ceiling (ray-checked), frames round all 318 doors; the break room moved on each of
   seven restarts, never twice in a row, the room lit and walkable, the other candidates' doorways plugged and rattling;
@@ -132,7 +161,8 @@ Watch out:
 - `make_level.py` writes only `build/level/`, and `export_level.py` only `public/assets/`. Nothing here writes to
   `../Backrooms`.
 
-Next (not started): the items under "Not in it yet" above. The desktop's copy is older than this (see the next
+Next (not started): the items under "Not in it yet" above; trying it on a real phone (frame rate, the embed on
+iPhone Safari). The desktop's copy is older than this (see the next
 section for bringing it up to date from GitHub).
 
 ## On the Windows desktop (anubis)
@@ -165,15 +195,36 @@ https://github.com/mikewarn/ems-rooms, set up 2026-12-08). Every push to `main` 
 paths, so it runs from any folder). The runner has no Blender: run `npm run export` here (or on the desktop) and commit
 `public/assets/` with the change. The run's progress is in the repository's Actions tab, or `gh run list`.
 
-On the website (Squarespace), either link to the game's page (a "Play" button; best on phones) or embed it in a Code
-block (it needs a plan that allows Code blocks):
+On the website (Squarespace), either link to the game's page (a "Play" button) or embed it. Full screen (user,
+2026-12-08: the game fills the device's screen when they visit the page, either way up): on its own page (say
+/play), one Code block holding this, in place of an inline iframe:
 
 ```
-<iframe src="https://mikewarn.github.io/ems-rooms/" style="width:100%;aspect-ratio:16/9;border:0"
-        allow="fullscreen; autoplay"></iframe>
+<script>
+(function () {
+  if (window.top !== window.self) return;   // not in Squarespace's editor preview
+  var f = document.createElement('iframe');
+  f.src = 'https://mikewarn.github.io/ems-rooms/';
+  f.title = 'The EMS Rooms';
+  f.allow = 'fullscreen; autoplay';
+  f.setAttribute('allowfullscreen', '');
+  f.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;height:100dvh;border:0;margin:0;padding:0;z-index:2147483647;background:#000';
+  document.body.appendChild(f);
+  document.documentElement.style.overflow = document.body.style.overflow = 'hidden';
+})();
+</script>
 ```
 
-`allow="fullscreen"` lets it go fullscreen; the mouse lock works in an iframe without anything more. A subdomain of the
+It adds the iframe to the page's body itself, over everything (the site's header too: visitors leave with Back),
+because Squarespace's sections are often transformed, and a fixed element inside a transformed one only covers that
+section. If the plan doesn't run scripts in Code blocks, the same iframe written out
+(`<iframe src="..." allow="fullscreen; autoplay" allowfullscreen style="position:fixed;top:0;left:0;width:100vw;height:100dvh;border:0;z-index:2147483647;background:#000"></iframe>`)
+works unless a section is transformed (site animations). The old inline embed, a 16:9 box in the page:
+`<iframe src="https://mikewarn.github.io/ems-rooms/" style="width:100%;aspect-ratio:16/9;border:0" allow="fullscreen; autoplay"></iframe>`.
+
+`allow="fullscreen"` lets the first tap take the screen on Android (browser bars gone); iPhone Safari has no fullscreen
+for a page, so there it fills the space between Safari's bars (the game's own page, added to the Home Screen, opens
+without them). The mouse lock works in an iframe without anything more. A subdomain of the
 site (e.g. play.yourdomain.com) can point at it later: a CNAME record to mikewarn.github.io and the domain in the
 repository's Settings -> Pages. GitHub Pages' soft limit is 100 GB of traffic a month (each visit downloads ~20 MB, so
 about 5,000 plays); itch.io (zip `dist/`'s contents, an HTML5 game) is the fallback if it outgrows that.

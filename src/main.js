@@ -9,6 +9,7 @@ import { loadWorld } from './world.js';
 import { Player, updateDoors } from './player.js';
 import { Sound } from './audio.js';
 import { TouchControls } from './touch.js';
+import { DoorCheck } from './doorcheck.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -35,9 +36,11 @@ scene.background = new THREE.Color(0x000000);
 scene.fog = new THREE.FogExp2(0x15130f, 0.045);       // the haze (Unreal: height fog 0.03, warm grey)
 const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 60);   // 95 deg across at 16:9; the
                                                                                      // haze is black long before 60 m
-// a phone held sideways is wider than 16:9: keep it 95 deg across there rather than stretch further
-const fov = () => TOUCH && camera.aspect > 16 / 9
-  ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(47.5)) / camera.aspect)) : 80;
+// vertical fov for a given width across (deg) at the current aspect
+const across = (deg) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(deg / 2)) / camera.aspect));
+// 80 deg tall (95 across at 16:9); a phone held sideways is wider than 16:9: keep it 95 across there rather than stretch
+// further; held upright, 80 tall would leave ~40 across, so open it up to keep ~65 across, at most 100 tall
+const fov = () => TOUCH && camera.aspect > 16 / 9 ? across(95) : THREE.MathUtils.clamp(across(65), 80, 100);
 camera.fov = fov();
 camera.updateProjectionMatrix();
 
@@ -79,13 +82,18 @@ const go = document.getElementById('go');
 // loaded only then)
 const propsTest = params.has('propstest') ? (await import('./propstest.js')).propsTest(params.get('propstest')) : null;
 const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Math.round(f * 100)}%`; },
-  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest });
+  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest, lockBreakDoor: TOUCH });
 const player = new Player(camera, world, renderer.domElement);
 const sound = new Sound();
 let soundReady = null;
 player.onStep = (kind, wading) => sound.ready && sound.step(kind, wading);
 player.onLand = () => sound.ready && sound.land();
 player.onLocked = (kind) => sound.ready && sound.rattle(kind);
+// phones and tablets: stand at a door to check it (the break room's stays locked till then)
+const doorCheck = TOUCH && new DoorCheck(world, {
+  onLocked: (kind) => sound.ready && sound.rattle(kind),
+  onUnlock: () => sound.ready && sound.unlock(),
+});
 world.newRun();
 player.update(0);
 renderer.compile(scene, camera);
@@ -109,9 +117,9 @@ function setPlaying(on) {
 overlay.addEventListener('click', async () => {
   if (TOUCH) {
     setPlaying(true);
-    // fullscreen and landscape where the browser allows it (Android; iOS Safari has neither for a page)
-    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
-      .then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+    // fullscreen where the browser allows it (Android, also inside an iframe that allows it; iOS Safari has none for a
+    // page); either way up: the view and the controls follow the screen as it turns
+    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {});
   } else renderer.domElement.requestPointerLock();
   soundReady ||= sound.init();
   sound.ctx.resume();       // inside the tap: iOS only starts Web Audio from a user gesture
@@ -147,6 +155,7 @@ function die() {
   player.vel.set(0, 0, 0);
   player.moving = 0;
   touch && touch.reset();
+  doorCheck && doorCheck.reset();
   if (sound.ready) sound.dispatched(DEATH);
   fade(card, [{ opacity: 0 }, { opacity: 1 }], 700, 450);
   card.firstElementChild.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.06)' }],
@@ -162,6 +171,7 @@ function restart() {
   if (diedAt >= 0) return;
   player.respawn();
   world.newRun();
+  doorCheck && doorCheck.reset();
   fade(black, [{ opacity: 1 }, { opacity: 0 }], 700);
 }
 addEventListener('keydown', (e) => {
@@ -181,6 +191,8 @@ renderer.setAnimationLoop((now) => {
   renderer.info.reset();
   if (active && !dying) {
     player.update(dt);
+    world.pager.chase(dt, player.pos);      // it hunts you (pager.js)
+    if (doorCheck) doorCheck.update(dt, player);
     if (world.pager.touches(player.pos)) die();
   }
   grade.uniforms.dead.value = dying ? Math.min(1, (now - diedAt) / 800) : 0;
@@ -212,4 +224,4 @@ function adapt(dt) {
   }
 }
 
-window.__game = { player, world, camera, renderer, scene, sound, touch, restart };   // for debugging from the console
+window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart };   // for debugging from the console

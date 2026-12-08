@@ -21,7 +21,7 @@
       background: rgba(255, 255, 255, 0.35); pointer-events: none; }
 
     /* phones and tablets (main.js sets body.touch; body.playing while the game runs) */
-    .touch-only, .rotate, #touch, #rotate { display: none; }
+    .touch-only, #touch { display: none; }
     body.touch .touch-only { display: block; }
     body.touch .desk-only { display: none; }
     body.touch { position: fixed; inset: 0; touch-action: none; overscroll-behavior: none;
@@ -46,13 +46,6 @@
     #pause, #restart { width: 40px; height: 40px; border-radius: 6px; font-size: 13px; letter-spacing: 0.1em;
       right: calc(14px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); }
     #restart { right: calc(64px + env(safe-area-inset-right)); font-size: 20px; letter-spacing: 0; }
-    @media (orientation: portrait) {   /* held upright: suggest sideways (under the buttons), don't insist */
-      body.touch .rotate { display: block; }
-      body.touch.playing #rotate { display: block; position: fixed; z-index: 2; left: 0; right: 0; pointer-events: none;
-        top: calc(66px + env(safe-area-inset-top)); text-align: center; font-size: 12px; color: rgba(216, 212, 196, 0.6);
-        animation: fade 6s forwards; }
-    }
-    @keyframes fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 
     /* the death card (main.js): the picture drains to dark red (the grade), a black band, the line, growing a little */
     #dispatched { position: fixed; left: 0; right: 0; top: 50%; height: 36vh; margin-top: -18vh; z-index: 2; opacity: 0;
@@ -61,16 +54,28 @@
       font: bold clamp(30px, 8.5vmin, 92px)/1.05 "Times New Roman", Times, serif;
       text-shadow: 0 0 0.06em rgba(255, 40, 30, 0.55), 0 0 0.35em rgba(200, 10, 10, 0.55); }
     #black { position: fixed; inset: 0; z-index: 2; background: #000; opacity: 0; pointer-events: none; }
+
+    /* checking a door (phones and tablets, doorcheck.js): "CHECKING" over a bar that fills in 1.5 s, then the result */
+    #check { display: none; position: fixed; left: 0; right: 0; top: 62%; z-index: 2; pointer-events: none;
+      text-align: center; color: #d8d4c4; text-shadow: 0 0 6px #000, 0 0 2px #000; }
+    #check.checking, #check.result { display: block; }
+    #check p { margin: 0; font-size: 15px; letter-spacing: 0.3em; }
+    #check p span { display: block; margin-top: 6px; font-size: 12px; letter-spacing: 0.2em; opacity: 0.8; }
+    #check .bar { width: 170px; height: 4px; margin: 9px auto 0; border-radius: 2px; overflow: hidden;
+      background: rgba(216, 212, 196, 0.18); box-shadow: 0 0 6px #000; }
+    #check .bar div { height: 100%; background: rgba(216, 212, 196, 0.85); transform-origin: left; transform: scaleX(0); }
+    #check.result .bar { display: none; }
+    #check.ok p { color: #bfe3b4; }
+    #check.no p { color: #e6b3a8; }
   </style>
 </head>
 <body>
   <div id="overlay" class="loading">
     <h1>THE EMS ROOMS</h1>
     <p class="desk-only">W A S D move &middot; mouse look &middot; Shift walk &middot; Space jump &middot; R restart</p>
-    <p class="touch-only">left thumb move &middot; right thumb look<br>push further to run</p>
-    <p>Find the stairs. Don't go near it.</p>
+    <p class="touch-only">left thumb move &middot; right thumb look<br>push further to run &middot; stand at a door to try it</p>
+    <p>Calls are pending. Hide from the pager to avoid getting dispatched.</p>
     <p class="hint">Somewhere, the coffee's still warm.</p>
-    <p class="rotate">(better held sideways)</p>
     <p class="go" id="go">Loading&hellip;</p>
   </div>
   <div id="crosshair"></div>
@@ -82,7 +87,7 @@
   </div>
   <div id="dispatched"><p>YOU'VE BEEN<br>DISPATCHED.</p></div>
   <div id="black"></div>
-  <div id="rotate">turn sideways for a wider view</div>
+  <div id="check"><p></p><div class="bar"><div></div></div></div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

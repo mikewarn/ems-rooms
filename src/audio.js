@@ -52,6 +52,9 @@ const DOORS = {
     knock: [240, 0.04, 2.2], hits: [3, 5], gap: [0.04, 0.05], burst: 0.022, gain: 0.55 },
   utility: { modes: [[430, 7, 1], [800, 12, 0.8], [1400, 16, 0.5], [2400, 20, 0.25]], ring: [610, 0.16],
     knock: [110, 0.1, 2.8], hits: [2, 3], gap: [0.08, 0.08], burst: 0.045, gain: 1.1 },
+  // the break room's door unlocking: the latch drawn back, then the handle (two clacks, a heavier knock)
+  unlock: { modes: [[700, 8, 0.7], [1500, 12, 1], [2600, 18, 0.6]], ring: [1800, 0.08],
+    knock: [180, 0.08, 3.0], hits: [2, 2], gap: [0.11, 0.02], burst: 0.03, gain: 0.6 },
 };
 
 export function rattle(ctx, dest, noiseBuf, kind, when) {
@@ -178,6 +181,8 @@ export class Sound {
   land() { this.oneShot(`SW_Land_0${1 + Math.floor(Math.random() * 3)}`, 0.9); }
 
   rattle(kind) { rattle(this.ctx, this.bus, this.noise, kind, this.ctx.currentTime + 0.005); }
+
+  unlock() { rattle(this.ctx, this.bus, this.noise, 'unlock', this.ctx.currentTime + 0.005); }
 
   // dispatched: the pager's alert right in your ears for secs, fading out with the card; its own loops and the
   // breathing hushed meanwhile

@@ -184,7 +184,8 @@ export class Player {
         const diff = wrap(phi - leaf);
         if (Math.abs(diff) < half) {
           const want = diff > 0 ? phi - half : phi + half; // the side of the player the leaf is on
-          const clamped = THREE.MathUtils.clamp(wrap(want), -DOOR_STOP, DOOR_STOP);
+          const stop = d.locked ? 0 : DOOR_STOP;            // a locked one (the break room's, unchecked) doesn't give
+          const clamped = THREE.MathUtils.clamp(wrap(want), -stop, stop);
           d.vel = 0;
           d.angle = clamped;
           if (clamped !== wrap(want)) {                      // at its stop: push the player off the leaf instead
@@ -217,10 +218,11 @@ export class Player {
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-// the doors' closers (strength 6, damping 3 in Unreal: open fully, shut again in ~7 s)
+// the doors' closers (strength 6, damping 3 in Unreal: open fully, shut again in ~7 s); an unlocked break room's door is
+// held open instead (openTo, world.unlockBreakDoor)
 export function updateDoors(doors, dt) {
   for (const d of doors) {
-    d.vel += (-d.angle * 1.2 - d.vel * 2.2) * dt;
+    d.vel += (-(d.angle - (d.openTo || 0)) * 1.2 - d.vel * 2.2) * dt;
     d.angle = THREE.MathUtils.clamp(d.angle + d.vel * dt, -DOOR_STOP, DOOR_STOP);
     d.g.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), d.angle).multiply(d.base);
   }
