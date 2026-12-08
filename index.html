@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Backrooms</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Courier New", monospace; }
+    canvas { display: block; }
+    #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.82); color: #d8d4c4; text-align: center; cursor: pointer; user-select: none; }
+    #overlay h1 { font-size: 42px; letter-spacing: 0.3em; margin: 0 0 18px; font-weight: normal; }
+    #overlay p { margin: 6px 0; opacity: 0.75; font-size: 14px; }
+    #overlay .go { margin-top: 26px; font-size: 18px; opacity: 1; }
+    #overlay.loading .go { opacity: 0.4; }
+    #crosshair { position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 2px;
+      background: rgba(255, 255, 255, 0.35); pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="overlay" class="loading">
+    <h1>BACKROOMS</h1>
+    <p>W A S D move &middot; mouse look &middot; Shift walk &middot; Space jump</p>
+    <p>Find the stairs. Don't go near it.</p>
+    <p class="go" id="go">Loading&hellip;</p>
+  </div>
+  <div id="crosshair"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+{
+  "source": "Reference/pager_minitor_vi.png (Motorola Minitor VI), Motorola's logo replaced by Asset Drop/Logos/BurnoutBadgeCo.png",
+  "frame": "x right, y back (the face looks down -y), z up; origin at the middle of the bottom; Blender metres",
+  "size_mm": [
+    61.6,
+    33.8,
+    105.2
+  ],
+  "body_mm": [
+    61.0,
+    91.3,
+    25.0
+  ],
+  "slots": [
+    "Plastic",
+    "Rubber",
+    "Print",
+    "Lens",
+    "Logo",
+    "Contact"
+  ],
+  "textures": {
+    "grain_normal": "T_Pager_Grain_N.png (DirectX green; T_Pager_Grain_N_GL.png OpenGL)",
+    "grain_tile_mm": 10.0,
+    "logo": "T_Pager_Logo.png (straight alpha: masked, clip 0.5)"
+  },
+  "logo": {
+    "width_mm": 44.0,
+    "height_mm": 16.24,
+    "centre_z_mm": 23.0,
+    "uv_v": [
+      0.130859375,
+      0.869140625
+    ]
+  },
+  "knobs_mm": {
+    "volume": {
+      "x": -14.69,
+      "r": 6.3,
+      "top": 103.8
+    },
+    "channel": {
+      "x": 14.82,
+      "r": 6.06,
+      "top": 105.1
+    }
+  }
+}
