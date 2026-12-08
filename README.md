@@ -73,8 +73,8 @@ or ending other than dying.
 
 ## Status and handoff
 
-Kept current for whoever picks this up next (another agent or a person). Last updated 2026-12-08. Nothing has been
-committed since the first commit (`0d81376`): all of this is in the working tree.
+Kept current for whoever picks this up next (another agent or a person). Last updated 2026-12-08. The work below is
+committed and pushed to https://github.com/mikewarn/ems-rooms (`main`), which publishes it (see Publish).
 
 Done (2026-12-08):
 - The level is built here, in Blender (`tools/make_level.py`, `meshkit.py`, `break_room.py`), forked from the Unreal
@@ -132,8 +132,8 @@ Watch out:
 - `make_level.py` writes only `build/level/`, and `export_level.py` only `public/assets/`. Nothing here writes to
   `../Backrooms`.
 
-Next (not started): the items under "Not in it yet" above. Once the work settles, copy this folder to the desktop
-again.
+Next (not started): the items under "Not in it yet" above. The desktop's copy is older than this (see the next
+section for bringing it up to date from GitHub).
 
 ## On the Windows desktop (anubis)
 
@@ -151,11 +151,29 @@ the same fixtures.glb / layout.json; level.glb is 4 % smaller (the newer Draco).
 
 The two copies don't sync themselves: work in one place at a time and carry the changes across, e.g. from the Mac
 `tar -cf - --exclude node_modules --exclude dist -C .. BackroomsWeb | ssh anubis "tar -xf - -C C:/Render"` (it
-overwrites the desktop's files), or commit and pull through a git remote once there is one.
+overwrites the desktop's files), or through GitHub now that there's a remote: the desktop's copy (made before it, with
+no remote and nothing changed there since) is brought up with `git remote add origin
+https://github.com/mikewarn/ems-rooms.git`, `git fetch origin` and `git reset --hard origin/main` (which discards
+anything uncommitted on the desktop), then `git pull` on either machine after the other pushes. `build/` isn't in
+git: `npm run level` remakes it.
 
 ## Publish
 
-`npm run build` writes `dist/` (~18 MB, relative paths, so it runs from any folder). Zip `dist/`'s contents and upload
-it to itch.io as an HTML5 game ("This file will be played in the browser"), then embed the itch.io page on the
-Squarespace site (a Code block with itch.io's embed iframe), or host `dist/` on Netlify / Cloudflare Pages / GitHub Pages
-and embed that URL.
+The game is live at **https://mikewarn.github.io/ems-rooms/** (GitHub Pages, from the public repository
+https://github.com/mikewarn/ems-rooms, set up 2026-12-08). Every push to `main` republishes it:
+`.github/workflows/pages.yml` runs `npm ci` and `npm run build` on GitHub's runner and deploys `dist/` (~25 MB; relative
+paths, so it runs from any folder). The runner has no Blender: run `npm run export` here (or on the desktop) and commit
+`public/assets/` with the change. The run's progress is in the repository's Actions tab, or `gh run list`.
+
+On the website (Squarespace), either link to the game's page (a "Play" button; best on phones) or embed it in a Code
+block (it needs a plan that allows Code blocks):
+
+```
+<iframe src="https://mikewarn.github.io/ems-rooms/" style="width:100%;aspect-ratio:16/9;border:0"
+        allow="fullscreen; autoplay"></iframe>
+```
+
+`allow="fullscreen"` lets it go fullscreen; the mouse lock works in an iframe without anything more. A subdomain of the
+site (e.g. play.yourdomain.com) can point at it later: a CNAME record to mikewarn.github.io and the domain in the
+repository's Settings -> Pages. GitHub Pages' soft limit is 100 GB of traffic a month (each visit downloads ~20 MB, so
+about 5,000 plays); itch.io (zip `dist/`'s contents, an HTML5 game) is the fallback if it outgrows that.
