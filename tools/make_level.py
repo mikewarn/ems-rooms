@@ -12,11 +12,14 @@ the web version can change without touching the Unreal project. Since then:
     (WING) with a lap pool hall, a spa, more corridors
   - the EMS break room (user, 2026-12-08: behind one room's door, with food and snacks; then "the break room can be
     placed into every room technically, but only one door will let them into its break room. The door that opens
-    will change every time the game restarts or if the player dies"): every upstairs patient room's door with space
-    behind it is a candidate (room_doors in layout.json; the wall has a real opening there); the room itself
+    will change every time the game restarts or if the player dies"): every patient room's door upstairs, and (user,
+    2026-12-08) every utility door in the basement, with space behind it is a candidate (room_doors in layout.json;
+    the wall has a real opening there); the room itself
     (SM_BreakShell, break_room.py's SM_BreakRoom / SM_BreakDetails, SM_BreakSign) is built in its own local frame
     and the game puts it behind one of them each run. The doors' leaves are one fixture (SM_PatientLeaf), instanced
   - every locked door is listed in layout.json (the game rattles its handle)
+  - every door's number (user, 2026-12-08): H-### / B-###, the wing (wing()) and two digits rising along each hallway,
+    odd one side, even the other (number_doors()); the directory board at the start (BOARD, START; the game draws it)
   - props (2026-12-08): the fittings that repeat hundreds of times (door frames, plaques, outlets, sanitisers, sconces,
     prints, grilles, detectors, sprinklers, corner guards, utility doors, sign plates, electrical panels) are built
     once each (SM_Prop_<kind>, a @prop() builder drawing at t = 0 on the run PR, floor z = 0) and placed by put() /
@@ -40,7 +43,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from meshkit import MB, flat_uv, metre_uv, text_raw   # noqa: E402
+from meshkit import MB, fit_text, flat_uv, metre_uv, text_raw   # noqa: E402
 import break_room                                  # noqa: E402
 
 WEB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -74,6 +77,12 @@ HERO_ZONE = (10.0, 24.0, -1.2, 1.2)
 PAINT_M, FLOOR_M = 1.0, 1.2       # texture repeats: the roller texture, 2 x 2 of the 600 mm floor tiles
 DOOR_W, DOOR_H = 1.1, 2.1         # patient rooms' doors
 EXIT_W = 1.0                      # the exit doors at the dead ends
+# the directory board by the start (user, 2026-12-08: "a directory board on the wall where the player spawns that says
+# the room number for the EMS room, as well as locations to other random doors, like electrical, and boiler room"): on
+# hallway A's -y wall (its face at y = wall), over the crash rail, x its middle; the game draws its face
+# (src/directory.js: the break room moves every run). The player starts in front of it, facing it (START: the feet)
+BOARD = dict(x=12.4, wall=-1.2, w=1.0, z0=1.15, z1=1.9)
+START = (12.4, 0.35)
 DOME_STEP = 3.6                   # ceiling lights along each hallway
 RAIL_Z = (0.83, 0.98)
 PAGER_AT = (18.6, 0.0)            # user: person-sized, hovering, before the hero camera (now in hallway A)
@@ -122,7 +131,7 @@ B_LAT_X = [-42.0, -30.0, -16.8, -2.4, 10.8, 25.2, 33.0, 42.0, 51.6, 60.0]
 B_LAT_Y = [-48.0, -36.0, -20.4, -6.0, 6.6, 14.7, 24.0, 35.4, 46.2, 54.0]
 BLOCK_M = 1.2                             # the block walls' texture repeat (3 blocks of 400 mm, 6 courses)
 DADO = 1.2                                # (the game paints them darker below this)
-B_DOOR_W, B_DOOR_H = 1.0, 2.1
+B_DOOR_W, B_DOOR_H = DOOR_W, DOOR_H        # (it was 1.0 wide) the break room's doorway fits a door on either floor
 B_ROOMS = ["STORAGE", "MECHANICAL", "ELECTRICAL", "LINEN", "RECORDS", "BOILER ROOM", "LAUNDRY", "JANITOR",
            "MORGUE", "CENTRAL SUPPLY", "PHARMACY STORES", "OXYGEN", "BIOHAZARD", "ARCHIVE", "MAINTENANCE",
            "SUPPLY", "GENERATOR", "ELEVATOR MACHINE ROOM", "SHARPS DISPOSAL", "EQUIPMENT"]
@@ -338,6 +347,65 @@ def b_grid():
     """the basement: 0 solid, 1 hallway, 2 a stairwell (its whole footprint: its walls are their own boxes), 3 the
     pool wing (it builds its own faces)"""
     return grid(B_REGION, [(1, h) for h in B_HALLS] + [(2, sh) for sh in SHAFTS] + [(3, WING)])
+
+
+def wing(x, y):
+    """the wing (1-9) a point is in, for the doors' numbers (user, 2026-12-08: H-### upstairs, B-### in the basement,
+    in a logical sequence): Level 0's REGION in thirds each way, the basement the same (past Level 0's edges, the outer
+    wings), numbered like a keypad as you stand at the start facing the directory board (-y): 7 8 9 the far third (low
+    y), 1 2 3 the near one (high y), left to right low x to high x. The start is in wing 5"""
+    fx = min(2, max(0, int((x - REGION[0]) * 3 / (REGION[1] - REGION[0]))))
+    fy = min(2, max(0, int((y - REGION[2]) * 3 / (REGION[3] - REGION[2]))))
+    return 1 + fx + 3 * (2 - fy)
+
+
+def number_doors(doors, halls, prefix):
+    """each door's number (dd["number"], dd["wing"]): prefix, the wing, two digits. Per wing, hallway by hallway (those
+    along x first, by their lines, then those along y), rising along each, odd on one side (the wall facing +x / +y)
+    and even on the other. A wing that would run past 99 that way is numbered straight through instead. Returns
+    {wing: (doors, the highest number)}"""
+    def hall_of(dd):
+        axis, at, a, b, n = dd["run"]
+        tm = (dd["d0"] + dd["d1"]) / 2
+        p = (at + n * 0.5, tm) if axis == "x" else (tm, at + n * 0.5)        # 0.5 m out in front of it
+        best, ext = None, -1.0
+        for k, (x0, x1, y0, y1) in enumerate(halls):
+            if x0 - 1e-3 <= p[0] <= x1 + 1e-3 and y0 - 1e-3 <= p[1] <= y1 + 1e-3:
+                e = (y1 - y0) if axis == "x" else (x1 - x0)                   # the hallway the wall lines
+                if e > ext:
+                    best, ext = k, e
+        return best, p
+    by_wing = {}
+    for dd in doors:
+        k, p = hall_of(dd)
+        dd["wing"] = wing(*p)
+        by_wing.setdefault(dd["wing"], {}).setdefault(k, []).append((p, dd))
+    stats = {}
+    for w_, groups in by_wing.items():
+        def key(k):
+            if k is None:
+                return (2, 0.0, 0.0)
+            x0, x1, y0, y1 = halls[k]
+            return (0, round((y0 + y1) / 2, 1), x0) if along_x(halls[k]) else (1, round((x0 + x1) / 2, 1), y0)
+        order = [(k, sorted(groups[k], key=lambda pd: pd[0][0] if k is None or along_x(halls[k]) else pd[0][1]))
+                 for k in sorted(groups, key=key)]
+        nums, cur = {}, 0
+        for k, members in order:
+            base = cur + cur % 2
+            odd, even = base + 1, base + 2
+            for p, dd in members:
+                if dd["run"][4] > 0:
+                    nums[dd["id"]], odd = odd, odd + 2
+                else:
+                    nums[dd["id"]], even = even, even + 2
+            cur = max(nums.values())
+        if cur > 99:                            # straight through
+            nums = {dd["id"]: i + 1 for i, dd in enumerate(dd for k, m in order for p, dd in m)}
+        for k, m in order:
+            for p, dd in m:
+                dd["number"] = "%s-%d%02d" % (prefix, w_, nums[dd["id"]])
+        stats[w_] = (len(nums), max(nums.values()))
+    return stats
 
 
 def wall_runs(g, X, Y, kind=1):
@@ -817,13 +885,18 @@ def build():
         pts = [o + rx * u + ry * v for u in box[:2] for v in box[2:]]
         return (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
 
-    def room_fits(dd):
+    def room_fits(dd, gr, region):              # on either floor: its grid (0 solid) and region
         bx = room_box(dd, BR_CLEAR)
-        i0, i1 = math.floor((bx[0] - REGION[0]) / CS + 1e-6) + 1, math.ceil((bx[1] - REGION[0]) / CS - 1e-6) + 1
-        j0, j1 = math.floor((bx[2] - REGION[2]) / CS + 1e-6) + 1, math.ceil((bx[3] - REGION[2]) / CS - 1e-6) + 1
-        if i0 < 1 or j0 < 1 or i1 > g.shape[0] - 1 or j1 > g.shape[1] - 1:
+        i0, i1 = math.floor((bx[0] - region[0]) / CS + 1e-6) + 1, math.ceil((bx[1] - region[0]) / CS - 1e-6) + 1
+        j0, j1 = math.floor((bx[2] - region[2]) / CS + 1e-6) + 1, math.ceil((bx[3] - region[2]) / CS - 1e-6) + 1
+        if i0 < 1 or j0 < 1 or i1 > gr.shape[0] - 1 or j1 > gr.shape[1] - 1:
             return False
-        return not g[i0:i1, j0:j1].any() and not any(overlaps(bx, grow(sh, 0.3)) for sh in SHAFTS)
+        return not gr[i0:i1, j0:j1].any() and not any(overlaps(bx, grow(sh, 0.3)) for sh in SHAFTS)
+
+    # the directory board's wall run (hallway A's -y wall at the start): no door in front of it, nor a print
+    board_run = next(r for r in runs if r[0] == "y" and abs(r[1] - BOARD["wall"]) < 1e-3 and r[4] == 1 and
+                     r[2] < BOARD["x"] < r[3])
+    board_span = (BOARD["x"] - BOARD["w"] / 2, BOARD["x"] + BOARD["w"] / 2)
 
     rngp = random.Random(SEED + 21)
     room_doors, doors_on = [], {}
@@ -838,17 +911,55 @@ def build():
             d0, d1 = t, t + DOOR_W
             hinge_t, latch_t = (d0, d1) if fwd else (d1, d0)
             pt = d1 + 0.12 if fwd else d0 - 0.32
-            dd = dict(id=len(room_doors), run=run, d0=d0, d1=d1, plaque=a + 0.3 < pt and pt + 0.2 < b - 0.3,
+            dd = dict(id=len(room_doors), kind="patient", floor=0.0, run=run, d0=d0, d1=d1,
+                      plaque=a + 0.3 < pt and pt + 0.2 < b - 0.3,
                       hinge=at_t(run, hinge_t, 0.0, 0.0), y_axis=[float(v) for v in facing(run)],
                       x_axis=[float(v) * (1 if latch_t > hinge_t else -1) for v in tdir(run)])
-            dd["candidate"] = bool(dd["plaque"] and room_fits(dd))
-            room_doors.append(dd)
-            doors_on.setdefault(id(run), []).append(dd)
+            dd["candidate"] = bool(dd["plaque"] and room_fits(dd, g, REGION))
+            if not (run is board_run and d0 - 0.6 < board_span[1] and board_span[0] < d1 + 0.6):
+                room_doors.append(dd)
+                doors_on.setdefault(id(run), []).append(dd)
             t = d1 + rngp.uniform(4.0, 7.5) if L >= 5.0 else b
+
+    # the basement's utility doors (planned here too: the break room can be behind one, user 2026-12-08): along every
+    # long run, every 6-11 m, one in the middle of a dead end; a label each (B_ROOMS, in a shuffled turn). A candidate
+    # when the break room fits behind it, like upstairs
+    rngb = random.Random(SEED + 30)
+    labels = B_ROOMS[:]
+    rngb.shuffle(labels)
+    b_doors_on = {}
+    nb = 0
+    for run in b_runs:
+        axis, at, a, b, n = run
+        L = b - a
+        if not (L >= 5.0 or 2.3 < L < 2.5):
+            continue
+        fwd = (n == -1) == (axis == "x")
+        t = a + rngb.uniform(1.0, 2.6) if L >= 5.0 else (a + b) / 2 - B_DOOR_W / 2
+        while t + B_DOOR_W < b - (1.0 if L >= 5.0 else 0.0):
+            d0, d1 = t, t + B_DOOR_W
+            hinge_t, latch_t = (d0, d1) if fwd else (d1, d0)
+            dd = dict(id=len(room_doors), kind="utility", floor=BF, run=run, d0=d0, d1=d1,
+                      label=labels[nb % len(labels)],
+                      hinge=at_t(run, hinge_t, 0.0, BF), y_axis=[float(v) for v in facing(run)],
+                      x_axis=[float(v) * (1 if latch_t > hinge_t else -1) for v in tdir(run)])
+            dd["candidate"] = bool(room_fits(dd, bg, B_REGION))
+            room_doors.append(dd)
+            b_doors_on.setdefault(id(run), []).append(dd)
+            nb += 1
+            # (it was "t += ... else b": at a dead end with b < 0 that walked t backwards for ever, placing doors
+            # without end, which is what ran the build out of memory)
+            t = t + B_DOOR_W + rngb.uniform(6.0, 11.0) if L >= 5.0 else b
+    door_stats = (number_doors([d for d in room_doors if d["kind"] == "patient"], HALLS, "H"),
+                  number_doors([d for d in room_doors if d["kind"] == "utility"], B_HALLS, "B"))
+    for fl, st in zip("HB", door_stats):
+        print("LEVEL| %s doors by wing (doors / highest number): %s; %d can hold the break room" % (
+            fl, "  ".join("%d: %d/%d" % (w_, c, m) for w_, (c, m) in sorted(st.items())),
+            sum(d["candidate"] for d in room_doors if d["number"][0] == fl)))
     openings = {}                               # the exit doors' and the candidates' openings, by run
     for sd in stair_doors:
         openings.setdefault(id(sd["run"]), []).append(sd["open"])
-    for dd in room_doors:
+    for dd in room_doors:                       # (the basement's too, keyed by their runs: SM_Basement's walls)
         if dd["candidate"]:
             openings.setdefault(id(dd["run"]), []).append((dd["d0"], dd["d1"]))
 
@@ -947,7 +1058,7 @@ def build():
                "Sanitizer", "SanitizerGrey", "DoorGlass", "SteelDoor", "SteelFrame", "SignBlack", "SignYellow",
                "Panel", "Pipe"])
     flat = MB(["DoorGlass", "SignText", "SignTextFlat", "PlaqueText", "Artwork", "FloorMark", "SignRed",
-               "OutletSlot", "VisionGlass", "RoomDark", "Stencil", "SignYellow", "SignBlack"])
+               "OutletSlot", "VisionGlass", "RoomDark", "SignYellow", "SignBlack"])
     rngd = random.Random(SEED + 20)
 
     def bbox(run, t0, t1, o0, o1, z0, z1, r, mat, segs=3):
@@ -1144,7 +1255,6 @@ def build():
             for zz in (0.05, 0.26):
                 knob(run, tt, zz, [(0.004, 0.0265), (0.0035, 0.028), (0.0, 0.0288)], "Handle", seg=10)
 
-    room = 101
     hero_end = next(r for r in runs if r[0] == "x" and abs(r[1] - HALLS[0][1]) < 1e-3 and r[4] == -1 and
                     r[2] < 0.0 < r[3])
     for run in runs:
@@ -1224,15 +1334,14 @@ def build():
         else:                                   # patient rooms' doors along it (planned above: doors_on)
             for dd in doors_on.get(id(run), []):
                 d0, d1 = dd["d0"], dd["d1"]
-                dd["number"] = room
                 spans.append((d0 - 0.08, d1 + 0.08))
                 put("RoomFrame", run, d0 if fwd else d1)     # its frame (the leaf: SM_PatientLeaf)
                 locked.append((at_t(run, (d0 + d1) / 2, 0.0, 0.0), facing(run), d1 - d0, "patient", dd["id"]))
                 pt = d1 + 0.12 if fwd else d0 - 0.32     # beside the latch: the plaque, the light switch under it
                 if dd["plaque"]:
                     put("PlaqueSwitch", run, pt + 0.1)
-                    text_raw(flat, str(room), 0.045, at_t(run, pt + 0.1, 0.009, 1.55), facing(run), "PlaqueText", thick=0.0,
-                             out=0.0008, res=4)   # flat letters a hair proud: 318 of them
+                    text_raw(flat, dd["number"], 0.04, at_t(run, pt + 0.1, 0.009, 1.55), facing(run), "PlaqueText",
+                             thick=0.0, out=0.0008, res=4)   # flat letters a hair proud, H-501: 318 of them
                     spans.append((pt, pt + 0.2))
                 op = d0 - 0.45 if fwd else d1 + 0.33     # an outlet low on the hinge side
                 if a + 0.2 < op < b - 0.3:
@@ -1242,10 +1351,10 @@ def build():
                     if a + 0.2 < sp < b - 0.3:
                         put("Sanitizer", run, sp + 0.06)
                         spans.append((sp, sp + 0.12))
-                room += 1
-        if L >= 6.0 and rngd.random() < 0.45:  # a print, where nothing else is
+        if L >= 6.0 and rngd.random() < 0.45:  # a print, where nothing else is (nor the directory board)
             pc = a + L * rngd.uniform(0.3, 0.7)
-            if all(not (s0 - 0.5 < pc < s1 + 0.5) for s0, s1 in spans):
+            if all(not (s0 - 0.5 < pc < s1 + 0.5) for s0, s1 in spans) and not (
+                    run is board_run and board_span[0] - 0.5 < pc < board_span[1] + 0.5):
                 put("Print%d" % rngd.randrange(3), run, pc)
                 spans.append((pc - 0.3, pc + 0.3))
         if L >= 3.0:                            # sconces high on the walls
@@ -1270,32 +1379,47 @@ def build():
             extrude(run, SKIRT, t0, t1, "Skirting", caps=("flat", "flat"))
 
 
-    def b_door(run, d0, d1, number, label):
-        """a basement door (user, 2026-12-08: a different design from upstairs): the door (UtilityDoor), its number
-        stencilled on it, a sign over it (SignPlate / SignPlateHazard and its label)"""
+    def b_door(run, dd):
+        """a basement door (user, 2026-12-08: a different design from upstairs): its frame (UtilityFrame; the leaf is
+        SM_UtilityLeaf, instanced at every room_doors one, or the break room's, swinging), its number on a black plate on
+        the wall by the latch (B-417: not on the leaf, which can swing; it was stencilled on the wall, dark on the
+        concrete, and the user couldn't find it), a sign over it (SignPlate / SignPlateHazard and its label, fitted to
+        the plate: the long ones ran off it)"""
         axis, at, a, b, n = run
+        d0, d1, label = dd["d0"], dd["d1"], dd["label"]
         fwd = (n == -1) == (axis == "x")
         lc, top = (d0 + d1) / 2, BF + B_DOOR_H
-        put("UtilityDoor", run, d0 if fwd else d1, BF)
-        text_raw(flat, number, 0.11, at_t(run, lc, 0.026, BF + 1.62), facing(run), "Stencil", thick=0.0, out=0.0006,
-                 res=3)
+        put("UtilityFrame", run, d0 if fwd else d1, BF)
+        st = d1 + 0.26 if fwd else d0 - 0.26     # the number plate's middle, past the frame on the latch side
+        put("NumberPlateB", run, st, BF)
+        body, size = fit_text(dd["number"], 0.075, 0.26, 0.1, res=3)
+        text_raw(flat, body, size, at_t(run, st, 0.012, BF + 1.5), facing(run), "SignTextFlat", thick=0.0,
+                 out=0.0008, res=3)              # (light on black, like the sign over it: the walls are pale)
         hazard = label in ("ELECTRICAL", "BOILER ROOM", "OXYGEN", "BIOHAZARD")
         put("SignPlateHazard" if hazard else "SignPlate", run, lc, BF)
-        text_raw(flat, label, 0.075, at_t(run, lc, 0.012, top + 0.22), facing(run),
+        body, size = fit_text(label, 0.075, 0.6, 0.125, res=3)
+        text_raw(flat, body, size, at_t(run, lc, 0.012, top + 0.22), facing(run),
                  "SignBlack" if hazard else "SignTextFlat", thick=0.0, out=0.001, res=3)
-        locked.append((at_t(run, lc, 0.0, BF), facing(run), d1 - d0, "utility", None))
+        locked.append((at_t(run, lc, 0.0, BF), facing(run), d1 - d0, "utility", dd["id"]))
 
     @prop()
-    def UtilityDoor(run, t, z):
-        """a hollow-metal steel leaf, painted, flush (no window) in a square steel frame, a louvred grille low in it,
-        a heavy lever on a square rose, a deadbolt over it, three barrel hinges, a surface closer; t its hinge"""
+    def UtilityFrame(run, t, z):                # a basement door's square steel frame; t its hinge
         d0, d1 = t, t + B_DOOR_W
-        hinge_t, latch_t = d0, d1
-        sgn = 1
         top = z + B_DOOR_H
         for t0, t1, z0_, z1_ in ((d0 - 0.06, d0, z, top + 0.06), (d1, d1 + 0.06, z, top + 0.06),
                                  (d0 - 0.06, d1 + 0.06, top, top + 0.06)):
             bbox(run, t0, t1, 0.0, 0.038, z0_, z1_, 0.002, "SteelFrame", segs=1)
+
+    def utility_leaf(run, t, z):
+        """a hollow-metal steel leaf, painted, flush (no window), a louvred grille low in it, a heavy lever on a square
+        rose, a deadbolt over it, three barrel hinges, a surface closer; t its hinge (SM_UtilityLeaf: built once, in
+        the leaf's own frame, with a dark backing over the wall's opening)"""
+        d0, d1 = t, t + B_DOOR_W
+        hinge_t, latch_t = d0, d1
+        sgn = 1
+        top = z + B_DOOR_H
+        flat.face([at_t(run, d0, -0.01, z), at_t(run, d1, -0.01, z), at_t(run, d1, -0.01, top + 0.005),
+                   at_t(run, d0, -0.01, top + 0.005)], facing(run), "RoomDark", [(0, 0)] * 4)
         bbox(run, d0 + 0.004, d1 - 0.004, 0.0, 0.026, z + 0.012, top - 0.004, 0.002, "SteelDoor", segs=1)
         lc = (d0 + d1) / 2                        # the louvre: a frame, dark behind, eight blades tipped down
         bbox(run, lc - 0.24, lc + 0.24, 0.026, 0.031, z + 0.12, z + 0.44, 0.002, "SteelFrame", segs=1)
@@ -1328,34 +1452,28 @@ def build():
     sign_plate("SignPlateHazard", "SignYellow")
 
     @prop()
+    def NumberPlateB(run, t, z):                # a basement door's number plate (the number: SM_Details); t its middle
+        bbox(run, t - 0.15, t + 0.15, 0.0, 0.012, z + 1.43, z + 1.57, 0.003, "SignBlack", segs=2)
+
+    @prop()
     def ElecPanel(run, t, z):                   # a grey electrical panel, its warning, its conduit up to the slab
         bbox(run, t - 0.25, t + 0.25, 0.0, 0.11, z + 1.15, z + 1.95, 0.006, "Panel")
         bbox(run, t - 0.22, t + 0.22, 0.11, 0.115, z + 1.2, z + 1.9, 0.002, "SteelFrame", segs=1)
         text_raw(flat, "DANGER\n480 V", 0.03, at_t(run, t, 0.116, z + 1.75), facing(run), "SignRed", thick=0.0005, res=3)
         trim.tube(at_t(run, t + 0.15, 0.04, z + 1.95), at_t(run, t + 0.15, 0.04, z + BC - BF), 0.016, "Pipe", seg=10)
 
-    # the basement's hallways: utility doors along every long run (one at a dead end), grey electrical panels with
+    # the basement's hallways: their utility doors (planned with the patient rooms'), grey electrical panels with
     # their conduit up to the slab now and then
-    rngb = random.Random(SEED + 30)
-    labels = B_ROOMS[:]
-    rngb.shuffle(labels)
-    num = 1
+    rngq = random.Random(SEED + 31)
     for run in b_runs:
         axis, at, a, b, n = run
         L = b - a
         taken = []
-        if L >= 5.0 or 2.3 < L < 2.5:
-            t = a + rngb.uniform(1.0, 2.6) if L >= 5.0 else (a + b) / 2 - B_DOOR_W / 2
-            while t + B_DOOR_W < b - (1.0 if L >= 5.0 else 0.0):
-                label = labels[(num - 1) % len(labels)]
-                b_door(run, t, t + B_DOOR_W, "B-%02d" % num, label)
-                taken.append((t - 0.4, t + B_DOOR_W + 0.4))
-                num += 1
-                # (it was "t += ... else b": at a dead end with b < 0 that walked t backwards for ever, placing
-                # doors without end, which is what ran the build out of memory)
-                t = t + B_DOOR_W + rngb.uniform(6.0, 11.0) if L >= 5.0 else b
-        if L >= 4.0 and rngb.random() < 0.4:
-            pc = a + L * rngb.uniform(0.25, 0.75)
+        for dd in b_doors_on.get(id(run), []):
+            b_door(run, dd)
+            taken.append((dd["d0"] - 0.6, dd["d1"] + 0.6))     # (its number plate to 0.41 m past its latch)
+        if L >= 4.0 and rngq.random() < 0.4:
+            pc = a + L * rngq.uniform(0.25, 0.75)
             if all(not (s0 - 0.3 < pc < s1 + 0.3) for s0, s1 in taken):
                 put("ElecPanel", run, pc, BF)
 
@@ -1384,7 +1502,8 @@ def build():
             p_ = (sx_, sy_ + o) if along_x else (sx_ + o, sy_)
             trim.tube((p_[0], p_[1], 2.52), (p_[0], p_[1], H), 0.004, "Chrome", seg=8)
         for nn in ((1, 0, 0), (-1, 0, 0)) if along_x else ((0, 1, 0), (0, -1, 0)):
-            text_raw(flat, label, 0.075, (sx_ + nn[0] * 0.012, sy_ + nn[1] * 0.012, 2.41), nn, "SignTextFlat")
+            body, size = fit_text(label, 0.075, 0.82, 0.17)
+            text_raw(flat, body, size, (sx_ + nn[0] * 0.012, sy_ + nn[1] * 0.012, 2.41), nn, "SignTextFlat")
 
     # the ceiling's soffits (a plaster bead on their edges), grilles, smoke detectors (their LEDs), sprinklers
     for sf in soffits:
@@ -1493,6 +1612,31 @@ def build():
         mb.tube((0.0, 0.0, zh - 0.05), (0.0, 0.0, zh + 0.05), 0.008, "Handle", seg=12)
     obs.append(mb.smooth_build("SM_RoomHandle"))
 
+    # ---- the break room's door when it's in the basement: a utility door's steel leaf that swings (SM_RoomLeaf's
+    # frame): its louvre and a lever each side, the deadbolt's thumb turn, its hinges, the paper sign on its hallway
+    # side
+    mb = MB(["SteelDoor", "SteelFrame", "VentSlot", "Handle", "Paper", "PlaqueText"])
+    W = B_DOOR_W
+    mb.bevel_box(0.004, W - 0.004, -T2, T2, 0.012, B_DOOR_H - 0.004, 0.003, "SteelDoor")
+    lc, ht = W / 2, W - 0.08
+    for sy in (1, -1):
+        mb.bevel_box(lc - 0.24, lc + 0.24, *sorted((sy * T2, sy * (T2 + 0.005))), 0.12, 0.44, 0.002, "SteelFrame", segs=1)
+        mb.bevel_box(lc - 0.215, lc + 0.215, *sorted((sy * (T2 + 0.0045), sy * (T2 + 0.0055))), 0.145, 0.415, 0.0,
+                     "VentSlot", segs=1)
+        for k in range(8):
+            zz = 0.172 + k * 0.032
+            mb.tube((lc - 0.212, sy * (T2 + 0.01), zz), (lc + 0.212, sy * (T2 + 0.01), zz), 0.005, "SteelDoor", seg=6)
+        mb.bevel_box(ht - 0.035, ht + 0.035, *sorted((sy * T2, sy * (T2 + 0.01))), 0.93, 1.11, 0.004, "Handle", segs=2)
+        mb.tube((ht, sy * (T2 + 0.01), 1.02), (ht, sy * (T2 + 0.054), 1.02), 0.011, "Handle", seg=14)
+        mb.tube((ht, sy * (T2 + 0.054), 1.02), (ht - 0.15, sy * (T2 + 0.054), 1.0), 0.011, "Handle", seg=14)
+    mb.revolve((ht, T2, 1.32), (0, 1, 0), [(0.03, 0.0), (0.03, 0.008), (0.026, 0.012), (0.0, 0.014)], "Handle", seg=24,
+               outward=1)
+    for zh in (0.22, 1.05, 1.88):
+        mb.tube((0.0, 0.0, zh - 0.065), (0.0, 0.0, zh + 0.065), 0.009, "Handle", seg=12)
+    mb.box(0.2, 0.56, T2, T2 + 0.0008, 1.38, 1.64, "Paper", flat_uv, skip=("y0",))      # the paper sign
+    text_raw(mb, "EMS CREW\nONLY", 0.045, (0.38, T2 + 0.0008, 1.51), (0, 1, 0), "PlaqueText", thick=0.0005)
+    obs.append(mb.smooth_build("SM_UtilityRoomLeaf"))
+
     # ---- the patient rooms' doors' leaf, one for all of them (the game instances it at each of room_doors, and hides
     # the break room's): the leaf round its vision panel, the glass and the dark behind it, hinges, the closer, the
     # lever, the kick plate, a dark backing over the wall's opening. Its frame: x from the hinge to the latch, y out of
@@ -1501,6 +1645,10 @@ def build():
     trim = flat = MB(["Door", "DoorFrame", "KickPlate", "Handle", "Closer", "OutletSlot", "VisionGlass", "RoomDark"])
     door(("y", 0.0, 0.0, DOOR_W, 1), 0.0, DOOR_W, "Door", leaf_only=True)
     obs.append(trim.smooth_build("SM_PatientLeaf"))
+    # the basement's utility doors' leaf, likewise (the game instances it at the basement's room_doors)
+    trim = flat = MB(["SteelDoor", "SteelFrame", "VentSlot", "Handle", "RoomDark"])
+    utility_leaf(("y", 0.0, 0.0, B_DOOR_W, 1), 0.0, 0.0)
+    obs.append(trim.smooth_build("SM_UtilityLeaf"))
 
     # ---- the break room's shell, in its own frame (BR_ROOM; the game puts it behind one of the candidates each
     # run): warm walls, vinyl tile, the ceiling, the doorway's reveals through the 0.3 m wall and its threshold, its
@@ -1537,6 +1685,13 @@ def build():
     bbox(hall, pc - 0.15, pc + 0.15, 0.0095, 0.013, 1.48, 1.62, 0.003, "Plaque", segs=2)
     text_raw(trim, "EMS\nBREAK ROOM", 0.034, at_t(hall, pc, 0.013, 1.55), facing(hall), "PlaqueText")
     obs.append(trim.smooth_build("SM_BreakSign"))
+    # in the basement (behind a utility door): a plate over the door's label sign (that one: its middle, 0.68 m wide,
+    # B_DOOR_H + 0.14-0.3 m up, 12 mm proud)
+    trim = MB(["Plaque", "PlaqueText"])
+    bbox(hall, -0.37, 0.37, 0.0125, 0.0195, B_DOOR_H + 0.12, B_DOOR_H + 0.32, 0.003, "Plaque", segs=2)
+    body, size = fit_text("EMS BREAK ROOM", 0.06, 0.68, 0.16)
+    text_raw(trim, body, size, at_t(hall, 0.0, 0.0195, B_DOOR_H + 0.22), facing(hall), "PlaqueText")
+    obs.append(trim.smooth_build("SM_BreakSignB"))
     # its contents (break_room.py: the kitchenette, the snack machine, the table, the couch...)
     obs += break_room.build(BR_ROOM, BR_DOOR, H)
 
@@ -1569,10 +1724,16 @@ def build():
     for x0_, x1_, y0_, y1_ in cell_strips(bg, BX, BY, (1,), PAD_SEAM):
         pts = [(x0_, y0_, BC), (x1_, y0_, BC), (x1_, y1_, BC), (x0_, y1_, BC)]
         mb.face(pts, (0, 0, -1), "ConcreteCeiling", [metre_uv(p, (0, 0, 1)) for p in pts])
-    for run in b_runs:
+    for run in b_runs:                          # (the break room's candidates' doorways open)
         axis, at, a, b, n = run
-        pts = [at_t(run, a, 0, BF), at_t(run, b, 0, BF), at_t(run, b, 0, BC), at_t(run, a, 0, BC)]
-        mb.face(pts, facing(run), "Block", [block_uv(p, facing(run)) for p in pts])
+        segs, cur = [], a
+        for o0, o1 in sorted(openings.get(id(run), [])):
+            segs += [(cur, o0, BF, BC), (o0, o1, BF + B_DOOR_H + 0.005, BC)]
+            cur = o1
+        segs.append((cur, b, BF, BC))
+        for t0, t1, z0_, z1_ in segs:
+            pts = [at_t(run, t0, 0, z0_), at_t(run, t1, 0, z0_), at_t(run, t1, 0, z1_), at_t(run, t0, 0, z1_)]
+            mb.face(pts, facing(run), "Block", [block_uv(p, facing(run)) for p in pts])
     for w in shaft_walls:
         w = split(w, BF, 0.0)
         if w:
@@ -1774,6 +1935,25 @@ def main():
         print("LEVEL| %s: %d faces" % (ob.name, len(ob.data.polygons)))
     cm = lambda *p: [round(v * 100, 2) for v in p]          # noqa: E731
     pager = PAGER_AT
+    def directory():
+        x0, x1, y0, y1 = REGION
+        def uv(x, y):                           # facing -y: right is +x, up (far) is -y
+            return [round((x - x0) / (x1 - x0), 4), round((y1 - y) / (y1 - y0), 4)]
+        def box(b):
+            (u0, v0), (u1, v1) = uv(b[0], b[3]), uv(b[1], b[2])
+            return [u0, v0, u1, v1]
+        third_x, third_y = (x1 - x0) / 3, (y1 - y0) / 3
+        wings = []
+        for i in range(3):
+            for j in range(3):
+                b = (x0 + i * third_x, x0 + (i + 1) * third_x, y0 + j * third_y, y0 + (j + 1) * third_y)
+                wings.append({"wing": wing((b[0] + b[1]) / 2, (b[2] + b[3]) / 2), "box": box(b)})
+        mid = (BOARD["z0"] + BOARD["z1"]) / 2
+        return {"center_cm": cm(BOARD["x"], BOARD["wall"], mid), "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0],
+                "size_cm": [BOARD["w"] * 100, (BOARD["z1"] - BOARD["z0"]) * 100],
+                "map": {"wings": wings, "halls": [box(h) for h in HALLS],
+                        "stairs": [box(sh) for sh in SHAFTS], "here": uv(*START)}}
+
     layout = {
         "ceiling_cm": H * 100, "region_cm": cm(*REGION), "wall_runs": len(runs), "basement_wall_runs": len(b_runs),
         "basement": {"floor_cm": BF * 100, "soffit_cm": BC * 100, "region_cm": cm(*B_REGION)},
@@ -1819,17 +1999,23 @@ def main():
         # the patient rooms' doors (Level 0): each leaf's hinge on the hallway's wall face at the floor, its local x
         # (hinge -> latch) and y (out of the wall), width; candidate: the break room fits behind it (and the wall has
         # an opening there). The game puts SM_PatientLeaf at every one, and the break room behind one candidate a run
-        "room_doors": [{"id": d["id"], "number": d.get("number"), "hinge_cm": cm(*d["hinge"]), "x_axis": d["x_axis"],
-                        "y_axis": d["y_axis"], "width_cm": round(DOOR_W * 100, 1), "candidate": d["candidate"]}
+        # The basement's utility doors are room_doors too (kind "utility", SM_UtilityLeaf), each with its label; every
+        # door's number: H- (upstairs) or B-, its wing (1-9, see wing()), two digits
+        "room_doors": [dict({"id": d["id"], "kind": d["kind"], "number": d["number"], "wing": d["wing"],
+                             "hinge_cm": cm(*d["hinge"]), "x_axis": d["x_axis"], "y_axis": d["y_axis"],
+                             "width_cm": round((DOOR_W if d["kind"] == "patient" else B_DOOR_W) * 100, 1),
+                             "candidate": d["candidate"]}, **({"label": d["label"]} if "label" in d else {}))
                        for d in room_doors],
-        # the break room (SM_BreakShell, SM_BreakRoom, SM_BreakDetails, SM_BreakSign), in its own frame: origin on the
-        # hallway's wall face in the middle of its door (hinge + x_axis * width / 2), x = -x_axis, y = -y_axis (into
-        # the room), z up. Its door's swinging leaf (SM_RoomLeaf / SM_RoomHandle) hangs leaf_inset_cm behind the
-        # face (hinge - y_axis * leaf_inset); its two ceiling domes (cm, the room's frame), its inside
+        # the break room (SM_BreakShell, SM_BreakRoom, SM_BreakDetails, and SM_BreakSign over the plaque upstairs or
+        # SM_BreakSignB over the label sign in the basement), in its own frame: origin on the hallway's wall face in
+        # the middle of its door (hinge + x_axis * width / 2), x = -x_axis, y = -y_axis (into the room), z up. Its
+        # door's swinging leaf (SM_RoomLeaf / SM_RoomHandle upstairs, SM_UtilityRoomLeaf in the basement) hangs
+        # leaf_inset_cm behind the face (hinge - y_axis * leaf_inset); its two ceiling domes (cm, the room's frame), its
+        # inside
         "break_room": {"leaf_inset_cm": 2.25, "domes_cm": [cm(x, y, H) for x, y in BR_DOMES],
                        "inside_cm": cm(*BR_ROOM), "ceiling_cm": H * 100},
         # every door that doesn't open: the middle of it at its floor on the wall's face, facing out, width, kind,
-        # its room_doors id (a patient room's)
+        # its room_doors id
         "locked_doors": [dict({"at_cm": cm(*at), "normal": [float(v) for v in nn], "width_cm": round(w * 100, 1),
                                "kind": k}, **({"door": i} if i is not None else {}))
                          for at, nn, w, k, i in locked],
@@ -1843,6 +2029,13 @@ def main():
                   for k, o, xa, ya in props],
         # the walkable floor, for the pager's way to the player: rectangles (x0, x1, y0, y1, the floor at x0, at x1; cm)
         "nav_cm": [cm(*r) for r in nav_rects()],
+        # where the player starts (feet, cm) and looks (the directory board's middle)
+        "start": {"pos_cm": cm(START[0], START[1], 0.0), "look_cm": cm(BOARD["x"], BOARD["wall"], (BOARD["z0"] + BOARD["z1"]) / 2)},
+        # the directory board (src/directory.js draws its face each run): its face's middle on the wall (cm), x along
+        # it (the viewer's right), y out of it, its size; its map, in the board's frame (u right, v up, 0-1 over
+        # Level 0's REGION as the viewer faces the wall): the wings (their numbers and boxes), Level 0's hallways, the
+        # stairwells, the viewer
+        "directory": directory(),
     }
     with open(os.path.join(OUT, "layout.json"), "w") as fh:
         json.dump(layout, fh, indent=1)

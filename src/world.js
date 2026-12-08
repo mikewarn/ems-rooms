@@ -10,6 +10,7 @@ import { MeshBVH, StaticGeometryGenerator } from 'three-mesh-bvh';
 import { materialFor, glowMaterial, LENS, GLOW } from './materials.js';
 import { flicker } from './flicker.js';
 import { makePager } from './pager.js';
+import { Directory } from './directory.js';
 
 export const u2t = (p) => new THREE.Vector3(p[0] / 100, p[2] / 100, p[1] / 100);
 
@@ -36,8 +37,8 @@ const PROP_REACH = 30;      // m
 const PROP_SMALL = { Outlet: 16, PlaqueSwitch: 16, Sprinkler: 16, CornerGuard: 16, Detector: 18 };    // m, by kind
 const PROP_REFILL = 2;      // m the camera moves before the props within reach are gathered again
 
-// propsTest (main.js, ?propstest only): makes a synthetic layout.props, see propstest.js. lockBreakDoor (phones and
-// tablets): the break room's door stays shut until the player checks it (doorcheck.js, world.unlockBreakDoor)
+// propsTest (main.js, ?propstest only): makes a synthetic layout.props, see propstest.js. lockBreakDoor (every device
+// now): the break room's door stays shut until the player checks it (doorcheck.js, world.unlockBreakDoor)
 export async function loadWorld(scene, onProgress,
   { realLights = POOL_SIZE, shadowSize = 512, propsTest = null, lockBreakDoor = false } = {}) {
   const manager = new THREE.LoadingManager();
@@ -190,28 +191,49 @@ export async function loadWorld(scene, onProgress,
     scene.add(g);
     return hang({ g }, d, inset);
   };
-  // the patient rooms' doors (layout room_doors; the old layout: one fixed break_door, the room in level.glb)
+  // the rooms' doors (layout room_doors: the patient rooms' upstairs, the utility rooms' in the basement; the old
+  // layout: one fixed break_door, the room in level.glb). The break room's swinging leaf is a patient room's or a
+  // utility room's, whichever floor it's on this run (the other's meshes hidden)
   const roomDoors = layout.room_doors || [];
+  const kindOf = (d) => d.kind || 'patient';
   const candidates = roomDoors.filter((d) => d.candidate);
   const BR = layout.break_room;
+  const SWING = { patient: ['SM_RoomLeaf', 'SM_RoomHandle'], utility: ['SM_UtilityRoomLeaf'] };
   const breakDoor = roomDoors.length
-    ? (candidates.length && BR ? swinging(candidates[0], ['SM_RoomLeaf', 'SM_RoomHandle'], BR.leaf_inset_cm) : null)
-    : layout.break_door && swinging(layout.break_door, ['SM_RoomLeaf', 'SM_RoomHandle']);
+    ? (candidates.length && BR ? swinging(candidates[0], [...SWING.patient, ...SWING.utility], BR.leaf_inset_cm) : null)
+    : layout.break_door && swinging(layout.break_door, SWING.patient);
   const doors = [...layout.exit_doors.map((d) => swinging(d, ['SM_ExitLeaf', 'SM_ExitHandle'])), breakDoor].filter(Boolean);
   // their leaves hide what's behind them (they aren't in the collider); not through the glass
-  const leaves = [];
-  for (const d of doors) d.g.traverse((o) => { if (o.isMesh && !o.material.transparent) leaves.push(o); });
-  for (const o of leaves) o.geometry.boundsTree ||= new MeshBVH(o.geometry);
+  const allLeaves = [];
+  for (const d of doors) d.g.traverse((o) => { if (o.isMesh && !o.material.transparent) allLeaves.push(o); });
+  for (const o of allLeaves) o.geometry.boundsTree ||= new MeshBVH(o.geometry);
+  let leaves = allLeaves;     // the ones showing (newRun)
 
-  // the patient rooms' closed leaves: instanced, one instance a door (the break room's is hidden, see newRun)
-  const patientLeaves = roomDoors.length ? (parts.SM_PatientLeaf || []).map((prim) => {
-    const im = new THREE.InstancedMesh(prim.geometry, materialFor(prim.material.name), roomDoors.length);
-    roomDoors.forEach((d, i) => im.setMatrixAt(i, frame(d)));
-    im.castShadow = false;      // flat in the wall: a shadow only onto the wall
-    im.receiveShadow = true;
-    scene.add(im);
-    return im;
-  }) : [];
+  // the rooms' closed leaves: instanced, one instance a door, a patient room's (SM_PatientLeaf) or a utility room's
+  // (SM_UtilityLeaf); the break room's is hidden (see newRun)
+  const LEAF = { patient: 'SM_PatientLeaf', utility: 'SM_UtilityLeaf' };
+  const leafSets = {};
+  for (const [kind, part] of Object.entries(LEAF)) {
+    const ds = roomDoors.filter((d) => kindOf(d) === kind);
+    if (!ds.length || !parts[part]) continue;
+    leafSets[kind] = { doors: ds, ims: parts[part].map((prim) => {
+      const im = new THREE.InstancedMesh(prim.geometry, materialFor(prim.material.name), ds.length);
+      ds.forEach((d, i) => im.setMatrixAt(i, frame(d)));
+      im.castShadow = false;    // flat in the wall: a shadow only onto the wall
+      im.receiveShadow = true;
+      scene.add(im);
+      return im;
+    }) };
+  }
+  const setLeaf = (d, m) => {
+    const set = leafSets[kindOf(d)];
+    if (!set) return;
+    const i = set.doors.indexOf(d);
+    for (const im of set.ims) {
+      im.setMatrixAt(i, m);
+      im.instanceMatrix.needsUpdate = true;
+    }
+  };
 
   // ---- the props: the repeated small fittings (door hardware, grilles, detectors, sconces, outlets, ...): layout.props,
   // each in a door's frame (hinge_cm its origin), its kind's mesh SM_Prop_<kind> in fixtures.glb (see placeProps)
@@ -220,7 +242,9 @@ export async function loadWorld(scene, onProgress,
 
   // the break room: its shell, contents, details and sign, in its own frame (origin mid-doorway on the wall's face,
   // x along the wall, latch to hinge, y into the room), and its two domes, lit
-  const room = meshes(['SM_BreakShell', 'SM_BreakRoom', 'SM_BreakDetails', 'SM_BreakSign'], new THREE.Group());
+  const room = meshes(['SM_BreakShell', 'SM_BreakRoom', 'SM_BreakDetails', 'SM_BreakSign', 'SM_BreakSignB'],
+    new THREE.Group());
+  const SIGN = { patient: 'SM_BreakSign', utility: 'SM_BreakSignB' };   // over the plaque / over the label sign
   const roomLit = [];
   if (BR && breakDoor) {
     for (const c of BR.domes_cm || []) {
@@ -241,14 +265,19 @@ export async function loadWorld(scene, onProgress,
   // what's solid for this run: the break room's shell and furniture, and plugs in the other candidates' doorways
   const runCollider = breakDoor && roomDoors.length ? new THREE.Mesh(new THREE.BufferGeometry()) : null;
 
-  // the locked doors: their faces (the player rattles the handle walking into one); a patient room's knows its door
+  // the locked doors: their faces (the player rattles the handle walking into one); each knows its door and number
+  const byId = new Map(roomDoors.map((d) => [d.id, d]));
   const locked = (layout.locked_doors || []).map((d) => ({
     at: u2t(d.at_cm), n: u2t(d.normal.map((v) => v * 100)).setY(0).normalize(), half: d.width_cm / 200, kind: d.kind,
-    door: d.door,
+    door: d.door, number: byId.get(d.door)?.number,
   }));
 
+  // the start: in front of the directory board, facing it (an older layout: the hero camera's spot and view)
   const cam = layout.cameras.CAM_Hero;
-  const start = { pos: u2t(cam[0]), look: u2t(cam[1]) };
+  const start = layout.start ? { pos: u2t(layout.start.pos_cm), look: u2t(layout.start.look_cm) }
+    : { pos: u2t(cam[0]), look: u2t(cam[1]) };
+  const board = layout.directory ? new Directory(layout.directory, { u2t, axis }) : null;
+  if (board) scene.add(board.group);
 
   // ---- the pager: 19 x real size, hovering; it hunts the player (pager.js: a random spot each run, then along the
   // hallways at 1 / 1.5 of the player's run). Its glow: else it's a black slab in the dark, like LS_Dispatched's
@@ -268,6 +297,7 @@ export async function loadWorld(scene, onProgress,
     wing: { x0: w[0] / 100, x1: w[1] / 100, z0: w[2] / 100, z1: w[3] / 100 },    // the pool wing (in the basement)
     pager: hunter,          // obj, center, touches(feet), spawn(feet), chase(dt, feet), pose(t)
     breakDoor: null,        // the room_doors id the break room is behind this run
+    breakNumber: null,      // its number (H-427, B-316)
     doorFaces: locked,      // every door's face that doesn't open by itself, the break room's too (doorcheck.js)
     breakLocked: () => !!breakDoor?.locked,
   };
@@ -314,15 +344,19 @@ export async function loadWorld(scene, onProgress,
     const d = pick[Math.floor(Math.random() * pick.length)];
     try { localStorage.setItem(LAST_DOOR, String(d.id)); } catch { /* as above */ }
 
-    // its closed leaf out, the last one's back; the swinging leaf in its doorway
-    for (const im of patientLeaves) {
-      if (chosen) im.setMatrixAt(roomDoors.indexOf(chosen), frame(chosen));
-      im.setMatrixAt(roomDoors.indexOf(d), hidden);
-      im.instanceMatrix.needsUpdate = true;
-    }
+    // its closed leaf out, the last one's back; the swinging leaf in its doorway, a patient room's or a utility
+    // room's; the room's sign for that floor
+    if (chosen) setLeaf(chosen, frame(chosen));
+    setLeaf(d, hidden);
     chosen = d;
     world.breakDoor = d.id;
+    world.breakNumber = d.number;
     hang(breakDoor, d, BR.leaf_inset_cm);
+    const kind = kindOf(d);
+    breakDoor.g.traverse((o) => { if (o.userData.part) o.visible = SWING[kind].includes(o.userData.part); });
+    leaves = allLeaves.filter((o) => o.visible);
+    room.traverse((o) => { if (o.userData.part?.startsWith('SM_BreakSign')) o.visible = o.userData.part === SIGN[kind]; });
+    board?.draw(d, roomDoors);
     breakDoor.locked = lockBreakDoor;
     breakDoor.openTo = 0;
 

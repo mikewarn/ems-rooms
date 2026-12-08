@@ -28,7 +28,7 @@ const PLAIN = {
   RoomDark: [[0.004, 0.004, 0.0045], 0.9, 0], VisionGlass: [[0.02, 0.022, 0.025], 0.05, 0],
   // the basement's doors and signs
   SteelDoor: [[0.055, 0.085, 0.09], 0.32, 0], SteelFrame: [[0.045, 0.048, 0.05], 0.4, 0],
-  Stencil: [[0.6, 0.6, 0.57], 0.75, 0], SignBlack: [[0.012, 0.012, 0.013], 0.45, 0],
+  SignBlack: [[0.012, 0.012, 0.013], 0.45, 0],
   SignYellow: [[0.78, 0.48, 0.01], 0.45, 0], Panel: [[0.33, 0.34, 0.34], 0.42, 0],
   // the break room
   CabinetWood: [[0.36, 0.2, 0.09], 0.5, 0], Laminate: [[0.5, 0.47, 0.4], 0.35, 0], Stainless: [[0.7, 0.7, 0.7], 0.22, 1],

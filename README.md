@@ -32,14 +32,15 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   `SM_Stairs`, `SM_Basement`, `SM_PoolWing` and `SM_Rails` (trim, details and pipes are only drawn). Materials only carry
   their slot names; `src/materials.js` rebuilds them (from setup_backrooms.py's table, plus the web version's own
   slots); a slot it doesn't know warns once in the console and renders grey.
-- `fixtures.glb`: the light fittings, the exit doors, the patient rooms' leaves (`SM_PatientLeaf`, instanced at
-  `room_doors`), the props (`SM_Prop_<kind>`, the small fittings that repeat: instanced at `layout.json`'s `props`, in
+- `fixtures.glb`: the light fittings, the exit doors, the rooms' closed leaves (`SM_PatientLeaf` upstairs,
+  `SM_UtilityLeaf` in the basement, instanced at `room_doors` by their `kind`), the props (`SM_Prop_<kind>`, the small fittings that repeat: instanced at `layout.json`'s `props`, in
   their frames as `room_doors`', one InstancedMesh per kind and material slot for the whole level, holding only the
   instances within 30 m of the camera (16-18 m for the small kinds: outlets, plaques, sprinklers, corner guards,
   detectors; `PROP_REACH`, `PROP_SMALL`), gathered again each time it has moved 2 m; a frame that isn't level,
   right-angled and right-handed warns; drawn only, no collision, no shadows of their own; a kind with no mesh warns
-  once), the EMS break room (`SM_BreakShell`, `SM_BreakRoom`, `SM_BreakDetails`, `SM_BreakSign`, in the room's
-  own frame) and its swinging door (`SM_RoomLeaf`), the water; placed from `layout.json` in `src/world.js` (lights by
+  once), the EMS break room (`SM_BreakShell`, `SM_BreakRoom`, `SM_BreakDetails`, in the room's own frame; its sign
+  `SM_BreakSign` over the plaque upstairs or `SM_BreakSignB` over the label sign in the basement) and its swinging door
+  (`SM_RoomLeaf` + `SM_RoomHandle` upstairs, `SM_UtilityRoomLeaf` in the basement), the water; placed from `layout.json` in `src/world.js` (lights by
   `at` and `yaw`; doors by `exit_doors` / `room_doors`; `locked_doors` are only faces to rattle; `wing_cm` is the pool
   wing, for the reverb). An older `layout.json` with one fixed `break_door` (the room in `level.glb`) still works.
 - `pager.glb`, `layout.json`, the textures (web sizes) and the sounds (AAC). The basement's concrete is generated
@@ -57,10 +58,26 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   deep pools, wading the flooded ones; the exit doors and the break room's door swing both ways when pushed, 88 deg
   stop, a closer. Walking into a locked door rattles its handle (synthesised: a patient room's latch, or a utility
   room's heavy steel door).
-- Runs: each run (the load, a death, R) puts the break room behind a random `candidate` patient room's door, never the
-  last run's (kept in `localStorage` `emsrooms.breakDoor`): its closed leaf hides, the swinging one hangs 2.25 cm back
-  in the doorway, the room and its two lit domes move there, and a small second collider (the room's shell and
-  furniture, boxes filling the other candidates' doorways) is rebuilt; the player and the light checks use both.
+- Runs: each run (the load, a death, R) puts the break room behind a random `candidate` door, never the last run's
+  (kept in `localStorage` `emsrooms.breakDoor`): 166 patient rooms' doors upstairs and 66 utility doors in the basement
+  (user, 2026-12-08: "lets add the basement"), the doors with room for it behind them. Its closed leaf hides, the
+  swinging one (a patient room's or a steel utility door, by floor) hangs 2.25 cm back in the doorway, the room, its
+  sign and its two lit domes move there, and a small second collider (the room's shell and furniture, boxes filling the
+  other candidates' doorways) is rebuilt; the player and the light checks use both.
+- Door numbers (user, 2026-12-08: H-### upstairs, B-### in the basement, "some logical sequence"): H- or B-, the
+  wing, two digits. Each floor is split into a 3 x 3 grid of wings over Level 0's square (the basement's the same, so
+  B-4xx is under H-4xx), numbered like a keypad as you face the directory board at the start: 7 8 9 the far third,
+  1 2 3 the near one, you start in 5. In a wing, the numbers rise along each hallway, odd on one wall and even on the
+  other (`number_doors()` in make_level.py; a wing that would pass 99 that way is numbered straight through, none
+  does: the most is 60). Upstairs the number is on the plaque by the latch; in the basement it's on a black plate on
+  the wall by the latch (not on the leaf, which can swing), with the room's label on the sign over the door (sized to
+  fit it, `fit_text` in meshkit.py: smaller, or on two lines, ELEVATOR / MACHINE ROOM).
+- The directory board (user, 2026-12-08: "a directory board on the wall where the player spawns that says the room
+  number for the EMS room, as well as locations to other random doors, like electrical, and boiler room";
+  `src/directory.js`, placed by `layout.directory`): on hallway A's wall at the start, and you start facing it
+  (`layout.start`). A canvas, redrawn each run, lit from behind: the break room's number (and which floor and wing),
+  the basement's electrical room and boiler room plus four other labelled rooms at random (one door of each), and a map
+  of Level 0 (its hallways, the wings, the stairs, YOU ARE HERE).
 - The pager hunts you (`src/pager.js`, user 2026-12-08: the player 1.5 x faster than it). Each run it appears at a
   random spot in a hallway, 35-110 m from the start by the hallways and never within 18 m in a straight line, and
   heads for you at once at 3.47 m/s (the run's 5.2 / 1.5; walking, 1.9, or swimming, 2.6, it gains on you). It finds
@@ -72,12 +89,15 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   it's going. Touching it (within 0.7 m of its axis) kills you: the controls stop, the picture drains to dark red,
   "YOU'VE BEEN DISPATCHED." over its alert tone, and 3.5 s later you're back at the start in a new run, it somewhere
   new.
-- Door check, on phones and tablets (`src/doorcheck.js`, user 2026-12-08): no pushing; stand in front of a door
-  (within 1.2 m of it, facing it or not) and a bar fills for 1.5 s under "CHECKING". The break room's door: "UNLOCKED",
-  a click, and it swings open into the room. Any other: "LOCKED / keep looking" and the handle rattles. Step away to
-  try the same door again. On a computer the break room's door isn't locked: you find it by pushing doors.
-- Sound: the pager's page / alert crossfade by distance (16 m range), muffled through walls and floors; footsteps,
-  landing, breathing (the running breath gets heavier the longer you run, and stays heavy for a while after);
+- Door check, on every device (`src/doorcheck.js`, user 2026-12-08; computers too since the user's "bring that back
+  and make it last one second"): stand in front of a door (within 1.2 m of it, facing it or not) and a bar fills for
+  1 s under "CHECKING" and the door's number. The break room's door: "UNLOCKED", a click, and it swings open into the
+  room. Any other: "LOCKED / keep looking" (up 2.2 s) and the handle rattles. Step away to try the same door again.
+  The break room's door stays shut until checked, on a computer too. (The bar counts game time, which runs slow under
+  20 fps: in the browser pane, at ~13 fps, 1 s took ~1.5 s.)
+- Sound: the pager's page / alert crossfade by distance (25 m range: user 2026-12-08, it was the Unreal level's 16),
+  muffled through walls and floors; footsteps, landing, breathing (the running breath gets heavier the longer you run,
+  and stays heavy for a while after; 3 dB down since the user's "lower the breathing volume a little bit");
   hallway / basement / pool reverb.
 - A slow machine drops its render resolution in steps while under 40 fps. Phones and tablets start lower: 1 x pixel
   ratio, 4 real lights with 256 px shadow maps, no bloom. The view is 80 deg tall (95 across at 16:9); a phone held
@@ -97,7 +117,8 @@ Done (2026-12-08):
   project's make_level0.py. Each storey is about twice as wide each way (user: "make the entire thing larger with more
   hallways to run through"): the upstairs is 96 m square, the basement is a grid of hallways with locked utility rooms,
   and the pool wing is bigger. Counts: 180 wall runs upstairs and 217 in the basement; 318 patient rooms' doors (166 with
-  space behind them, the break room's candidates); 584 locked doors; 586 light fixtures (120 on, 36 flickering).
+  space behind them) and 267 basement doors (66 with space): 232 places for the break room; 586 light fixtures (120
+  on, 36 flickering).
 - The break room goes behind a random candidate door each run (the load, a death, R), never the last run's.
 - Touch controls (`src/touch.js`), on phones and tablets or with `?touch`.
 - The desktop copy and the cross-platform Blender launcher (see the next section).
@@ -120,7 +141,27 @@ Done (2026-12-08):
   - To add a kind: write a `@prop()` builder `fn(run, t, z)` in make_level.py that draws it at `t` on a wall run with
     the `trim` / `flat` builders (it's called once, on the run `PR`, at t 0, floor z 0). Place it with
     `put(kind, run, t, z)` on a wall, or `put_at(kind, origin, quarter_turns)` on the ceiling or at a corner.
-  - Text that differs per door (room numbers, stencils, labels) stays in `SM_Details`.
+  - Text that differs per door (room numbers, labels) stays in `SM_Details`.
+
+Done (2026-12-08, after the board):
+- Breathing 3 dB quieter; the pager heard to 25 m (half level at 10 m, 18 % at 17 m); the door check on computers too,
+  1 s long; the basement's numbers on black plates by the latch; the labels over the basement's doors fitted to their
+  signs (ELEVATOR MACHINE ROOM and PHARMACY STORES ran off them). Fixed on the way: the black signs had lost their
+  material (an edit had commented `SignBlack` out of materials.js), so they were plain grey.
+- Checked (?debug, a computer): B-132 (ELEVATOR / MACHINE ROOM on two lines, inside its sign; its number plate
+  readable from 3.5 m down the hallway in the game's own light); standing at it, CHECKING then LOCKED · B-132 · keep
+  looking; at this run's break room (H-529), UNLOCKED · H-529 · EMS break room and the door swung open. No console
+  errors or missing materials; `npm run build` passes. The sound changes weren't listened to here.
+
+Done (2026-12-08, last):
+- The break room can be in the basement (66 of the 267 utility doors have room behind it), every door has an H- / B-
+  number by wing, and the directory board stands at the start (see What it does). The basement's doors are 1.1 m wide
+  now (they were 1.0) so the room's doorway fits either floor, and their leaves are instanced like upstairs.
+- Checked (?debug, ?debug&touch): the board at the start on a computer and on a 375 x 812 phone (the number reads;
+  the rows are small but legible); a basement break room (B-409) under a light: its steel door, the EMS BREAK ROOM
+  plate over the label, B-409 on the wall, pushed open and walked into, the room lit; the phone check on a basement
+  door next to it (LOCKED · B-109 · keep looking) and on the right one (UNLOCKED · B-110 · EMS break room, open 77 deg);
+  an upstairs plaque (H-514). No console errors.
 
 Done (2026-12-08, later):
 - The pager chases (see What it does). Checked: 42 of 42 simulated chases to random hallway spots arrived (12-30 s),

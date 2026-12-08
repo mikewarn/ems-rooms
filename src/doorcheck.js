@@ -1,10 +1,11 @@
-// Checking a door, on phones and tablets (user, 2026-12-08: "have them check the door just by standing in front of
+// Checking a door (user, 2026-12-08: "have them check the door just by standing in front of
 // it. There should be a progress bar animation that's 1.5 seconds long showing 'Checking'. If they found the right
 // door, the door unlocks and they can enter the break room. If it's the wrong door, it tells them the door is locked
 // and to keep looking"). Standing in front of a door that doesn't open by itself (a patient room's, the break room's
 // while it's still locked, a utility room's in the basement) fills the bar; stepping away cancels it. A door just
-// checked isn't checked again until you've stepped away from it.
-const CHECK = 1.5;          // s
+// checked isn't checked again until you've stepped away from it. Each shows the door's number (H-427, B-316: the
+// plaques are small to read on a phone in the dark; the directory board at the start gives the break room's).
+const CHECK = 1.0;          // s (user, 2026-12-08: 1.5 at first, then "make it last one second")
 const FRONT = 1.2;          // m from the door's face to the player's middle (the capsule keeps it 0.35 m off)
 const SIDE = 0.1;           // m past the door's edges that still counts as in front of it
 const SHOW = 2.2;           // s a result stays up
@@ -45,6 +46,12 @@ export class DoorCheck {
     return best;
   }
 
+  // the line under the word: the door's number, and a note
+  num(d, note) {
+    const parts = [d.number, note].filter(Boolean);
+    return parts.length ? `<span>${parts.join(' · ')}</span>` : '';
+  }
+
   update(dt, player) {
     const d = this.front(player.pos);
     if (d !== this.done) this.done = null;
@@ -60,7 +67,7 @@ export class DoorCheck {
       this.door = d;
       this.t = 0;
       this.showFor = 0;
-      this.text.textContent = 'CHECKING';
+      this.text.innerHTML = `CHECKING${this.num(d)}`;
       this.el.className = 'checking';
     }
     this.t += dt;
@@ -73,11 +80,11 @@ export class DoorCheck {
     this.showFor = SHOW;
     if (d.door !== undefined && d.door === this.world.breakDoor) {
       this.world.unlockBreakDoor();
-      this.text.textContent = 'UNLOCKED';
+      this.text.innerHTML = `UNLOCKED${this.num(d, 'EMS break room')}`;
       this.el.className = 'result ok';
       this.onUnlock?.();
     } else {
-      this.text.innerHTML = 'LOCKED<span>keep looking</span>';
+      this.text.innerHTML = `LOCKED${this.num(d, 'keep looking')}`;
       this.el.className = 'result no';
       this.onLocked?.(d.kind);
     }

@@ -500,6 +500,30 @@ def _glyphs(body, size, res, thick):
     return e
 
 
+def text_extent(body, size, res=12):
+    """a string's width and height (m) as text_raw lays it"""
+    co = _glyphs(body, size, res, 0.0)[0]
+    if not len(co):
+        return 0.0, 0.0
+    return float(np.ptp(co[:, 0])), float(np.ptp(co[:, 1]))
+
+
+def fit_text(body, size, w, h, res=12):
+    """body at size, or smaller so that it fits in w x h (m); broken onto two lines at the space nearest its middle
+    when one line would come out under 85 % of size and two are bigger. Returns (body, size)"""
+    def fit(b):
+        ew, eh = text_extent(b, 1.0, res)
+        return min(size, w / max(ew, 1e-9), h / max(eh, 1e-9))
+    best = (body, fit(body))
+    words = body.split(" ")
+    if best[1] < 0.85 * size and len(words) > 1:
+        k = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
+        two = " ".join(words[:k]) + "\n" + " ".join(words[k:])
+        if fit(two) > best[1]:
+            best = (two, fit(two))
+    return best
+
+
 def text_raw(mb, body, size, centre, n, mat, thick=0.002, out=0.0, res=12):
     """white letters (a font curve) on a wall-facing plate: centre in Unreal's frame, n the plate's facing (toward
     the viewer), lying out from centre along n"""

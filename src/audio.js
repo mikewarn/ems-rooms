@@ -1,6 +1,7 @@
 // Sound, as in the Unreal level:
 //  the pager   the far page / near alert crossfaded on distance (all alert by 2.5 m, all page from 5 m, the page half
-//              by 8 m, 18 % by 11.5 m, nothing by 16 m); with a wall or floor between, -30 dB and lowpassed at 400 Hz
+//              by 10 m, 18 % by 17 m, nothing by 25 m: user, 2026-12-08, heard from further than the Unreal level's 16 m);
+//              with a wall or floor between, -30 dB and lowpassed at 400 Hz
 //  the player  footsteps (a random take, never the last two, a little pitch and gain), landing, breathing: the
 //              running breath builds the longer you run (its heavy end loops), a calm breath when you stop
 //  rooms       reverb: hallways 1.3 s, basement 4 s and dark, the pool wing 3.2 s and bright
@@ -12,10 +13,16 @@ const FILES = ['SW_Pager_Far', 'SW_Pager_Near', 'SW_Breath_Run', 'SW_Breath_Idle
   ...Array.from({ length: 10 }, (_, i) => `SW_Step_Run_${String(i + 1).padStart(2, '0')}`),
   ...Array.from({ length: 8 }, (_, i) => `SW_Step_Walk_${String(i + 1).padStart(2, '0')}`)];
 
+// the running breath's level (user, 2026-12-08: "lower the breathing volume a little bit": 0.8 then, -3 dB now);
+// the calm breath follows it
+const BREATH = 0.57;
+
 const smooth = (param, v, ctx, tc = 0.05) => param.setTargetAtTime(v, ctx.currentTime, tc);
 
+const RANGE = 25;           // m: the pager isn't heard past this
+
 function farCurve(d) {      // the page's level by distance (m)
-  const k = [[0, 1], [5, 1], [8, 0.5], [11.5, 0.18], [16, 0]];
+  const k = [[0, 1], [5, 1], [10, 0.5], [17, 0.18], [RANGE, 0]];
   for (let i = 1; i < k.length; i++) {
     if (d <= k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * (d - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
   }
@@ -229,7 +236,7 @@ export class Sound {
     const k = THREE.MathUtils.clamp((d - 2.5) / 2.5, 0, 1);       // 0 all alert .. 1 all page
     smooth(this.far.gain, Math.sin(k * Math.PI / 2) * farCurve(d) * 0.55, ctx);
     smooth(this.near.gain, Math.cos(k * Math.PI / 2) * 0.55, ctx);
-    if (d < 16) {
+    if (d < RANGE) {
       const dir = c.clone().sub(p);
       const ray = new THREE.Raycaster(p, dir.normalize(), 0, d - 0.9);
       ray.firstHitOnly = true;
@@ -249,7 +256,7 @@ export class Sound {
       s.loopEnd = this.loop.loop_start_s + this.loop.loop_duration_s;
       const g = this.ctx.createGain();
       g.gain.value = 0;
-      smooth(g.gain, 0.8, ctx, 0.2);
+      smooth(g.gain, BREATH, ctx, 0.2);
       s.connect(g).connect(this.bus);
       s.start(0, Math.min(this.exertion, this.loop.loop_start_s));
       this.breath = { s, g };
@@ -261,7 +268,7 @@ export class Sound {
       this.calmAt = ctx.currentTime + 0.8;
     }
     if (!running && !player.swimming && ctx.currentTime > this.calmAt) {
-      this.oneShot('SW_Breath_Idle', 0.35 + Math.min(this.exertion / 40, 1) * 0.4);
+      this.oneShot('SW_Breath_Idle', (0.35 + Math.min(this.exertion / 40, 1) * 0.4) * BREATH / 0.8);
       this.calmAt = ctx.currentTime + 2.5 + Math.random() * 2;
     }
 

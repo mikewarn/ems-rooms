@@ -82,15 +82,15 @@ const go = document.getElementById('go');
 // loaded only then)
 const propsTest = params.has('propstest') ? (await import('./propstest.js')).propsTest(params.get('propstest')) : null;
 const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Math.round(f * 100)}%`; },
-  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest, lockBreakDoor: TOUCH });
+  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest, lockBreakDoor: true });
 const player = new Player(camera, world, renderer.domElement);
 const sound = new Sound();
 let soundReady = null;
 player.onStep = (kind, wading) => sound.ready && sound.step(kind, wading);
 player.onLand = () => sound.ready && sound.land();
 player.onLocked = (kind) => sound.ready && sound.rattle(kind);
-// phones and tablets: stand at a door to check it (the break room's stays locked till then)
-const doorCheck = TOUCH && new DoorCheck(world, {
+// stand at a door to check it (the break room's stays locked till then): phones, tablets and desktops alike
+const doorCheck = new DoorCheck(world, {
   onLocked: (kind) => sound.ready && sound.rattle(kind),
   onUnlock: () => sound.ready && sound.unlock(),
 });

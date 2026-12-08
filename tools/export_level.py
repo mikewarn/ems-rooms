@@ -19,6 +19,7 @@ them alone.
 Frames: the FBXs are in Blender's frame (Unreal's (x, -y, z)); glTF turns that into (x, z, y), so in three.js a point
 of Unreal's (x, y, z) cm is (x, z, y) / 100 m.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -34,7 +35,8 @@ OUT = os.path.join(WEB, "public", "assets")
 STATIC = ["SM_Walls", "SM_Floor", "SM_Ceiling", "SM_Trim", "SM_Details", "SM_Stairs", "SM_Rails", "SM_Basement",
           "SM_Pipes", "SM_PoolWing"]
 FIXTURES = ["SM_Dome", "SM_Strip", "SM_Troffer", "SM_ExitLeaf", "SM_ExitHandle", "SM_RoomLeaf", "SM_RoomHandle",
-            "SM_PatientLeaf", "SM_BreakShell", "SM_BreakRoom", "SM_BreakDetails", "SM_BreakSign", "SM_Water"]
+            "SM_PatientLeaf", "SM_UtilityLeaf", "SM_UtilityRoomLeaf", "SM_BreakShell", "SM_BreakRoom", "SM_BreakDetails",
+            "SM_BreakSign", "SM_BreakSignB", "SM_Water"]
 CHUNK = 24.0          # m: the static meshes' tiles
 # texture -> web size (colour maps as JPEG, normal maps as PNG)
 TEXTURES = {"T_Paint_C": 1024, "T_Paint_N": 1024, "T_FloorTile_C": 2048, "T_FloorTile_N": 1024,
@@ -198,7 +200,11 @@ import_fbx(STATIC)
 strip_materials()
 chunk()
 export_glb(os.path.join(OUT, "level.glb"))
-import_fbx(FIXTURES + sorted(f[:-4] for f in os.listdir(LEVEL) if f.startswith("SM_Prop_") and f.endswith(".fbx")))
+# the props the layout places (a kind no longer built leaves its old FBX behind in build/level: not that)
+with open(os.path.join(OUT, "layout.json")) as fh:
+    _kinds = {p["kind"] for p in json.load(fh)["props"]}
+import_fbx(FIXTURES + sorted(f[:-4] for f in os.listdir(LEVEL) if f.startswith("SM_Prop_") and f.endswith(".fbx")
+                             and f[8:-4] in _kinds))
 strip_materials()
 export_glb(os.path.join(OUT, "fixtures.glb"), draco=False)
 textures()
