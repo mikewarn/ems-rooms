@@ -1,5 +1,5 @@
 // Phones and tablets: a stick where the left thumb lands (a little push walks, a full one runs), drag on the right half
-// to look, a jump button, pause and restart buttons. Pointer events, so one finger each side at once; the page itself never scrolls,
+// to look, a jump button, a throw button while you carry a REFUSAL, pause and restart buttons. Pointer events, so one finger each side at once; the page itself never scrolls,
 // zooms or brings up a long-press menu.
 const R = 56;               // the stick's reach, CSS px: a full push
 const LOOK = 0.0065;        // rad per CSS px dragged
@@ -8,7 +8,7 @@ const LOOK = 0.0065;        // rad per CSS px dragged
 const capture = (el, id) => { try { el.setPointerCapture(id); } catch { /* moves still arrive while over it */ } };
 
 export class TouchControls {
-  constructor(player, { onPause, onRestart }) {
+  constructor(player, { onPause, onRestart, onThrow }) {
     this.player = player;
     const layer = this.layer = document.getElementById('touch');
     this.base = document.getElementById('stick');
@@ -31,6 +31,14 @@ export class TouchControls {
       jump.classList.remove('down');
       player.keys.Space = false;
     });
+    // THROW (a REFUSAL, refusals.js): on the press
+    const thr = document.getElementById('throw');
+    thr.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      thr.classList.add('down');
+      onThrow?.();
+    });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) thr.addEventListener(t, () => thr.classList.remove('down'));
     // the pause and restart buttons act on their click, so the tap's end doesn't land on the overlay and start the
     // game again
     for (const [id, fn] of [['pause', onPause], ['restart', onRestart]]) {

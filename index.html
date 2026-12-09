@@ -42,7 +42,15 @@
       color: rgba(216, 212, 196, 0.7); border: 1px solid rgba(216, 212, 196, 0.25); background: rgba(0, 0, 0, 0.25); }
     #jump { width: 68px; height: 68px; border-radius: 50%; font-size: 11px; letter-spacing: 0.15em;
       right: calc(28px + env(safe-area-inset-right)); bottom: calc(28px + env(safe-area-inset-bottom)); }
-    #jump.down { background: rgba(216, 212, 196, 0.18); }
+    #jump.down, #throw.down { background: rgba(216, 212, 196, 0.18); }
+    /* THROW (refusals.js): over JUMP while you carry a REFUSAL, the count on it */
+    #throw { display: none; position: absolute; width: 68px; height: 68px; border-radius: 50%; align-items: center;
+      justify-content: center; flex-direction: column; font-size: 11px; letter-spacing: 0.12em; touch-action: none;
+      color: #f0e6c8; border: 1px solid rgba(240, 220, 170, 0.5); background: rgba(70, 45, 20, 0.35);
+      right: calc(28px + env(safe-area-inset-right)); bottom: calc(108px + env(safe-area-inset-bottom)); }
+    #throw::after { content: attr(data-n); font-size: 10px; opacity: 0.8; }
+    body.armed #throw { display: flex; }
+    body.touch.playing.won #touch, body.won #hold, body.won #crosshair { display: none; }
     #pause, #restart { width: 40px; height: 40px; border-radius: 6px; font-size: 13px; letter-spacing: 0.1em;
       right: calc(14px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); }
     #restart { right: calc(64px + env(safe-area-inset-right)); font-size: 20px; letter-spacing: 0; }
@@ -55,7 +63,31 @@
       text-shadow: 0 0 0.06em rgba(255, 40, 30, 0.55), 0 0 0.35em rgba(200, 10, 10, 0.55); }
     #black { position: fixed; inset: 0; z-index: 2; background: #000; opacity: 0; pointer-events: none; }
 
-    /* checking a door (phones and tablets, doorcheck.js): "CHECKING" over a bar that fills in 1.5 s, then the result */
+    /* the REFUSALs you carry (computers), a tip the first time you pick one up */
+    #hold { position: fixed; left: 0; right: 0; bottom: 34px; z-index: 2; pointer-events: none; text-align: center;
+      color: #e8dcb8; font-size: 13px; letter-spacing: 0.25em; text-shadow: 0 0 6px #000, 0 0 2px #000; }
+    #hold span { display: block; margin-top: 4px; font-size: 11px; letter-spacing: 0.15em; opacity: 0.6; }
+    #toast { display: none; position: fixed; left: 0; right: 0; top: 24%; z-index: 2; pointer-events: none;
+      text-align: center; color: #efe3bd; font-size: 15px; letter-spacing: 0.3em; text-shadow: 0 0 6px #000, 0 0 2px #000; }
+    #toast.on { display: block; }
+    #toast span { display: block; margin: 6px auto 0; max-width: 34em; font-size: 12px; letter-spacing: 0.12em; opacity: 0.8; }
+
+    /* you won (main.js): the break room reached, the pager blown up */
+    #won { display: none; position: fixed; inset: 0; z-index: 4; align-items: center; justify-content: center;
+      background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.66), rgba(0, 0, 0, 0.92)); opacity: 0; }
+    body.won #won { display: flex; }
+    #won div { text-align: center; color: #d8d4c4; padding: 0 20px; }
+    #won h2 { margin: 0 0 18px; color: #f1e2b0; letter-spacing: 0.04em;
+      font: bold clamp(34px, 9vmin, 96px)/1.05 "Times New Roman", Times, serif;
+      text-shadow: 0 0 0.06em rgba(255, 220, 140, 0.6), 0 0 0.4em rgba(255, 170, 60, 0.45); }
+    #won p { margin: 8px 0; font-size: clamp(13px, 3.4vmin, 16px); opacity: 0.85; line-height: 1.5; }
+    #won .time { opacity: 0.55; font-size: clamp(12px, 3vmin, 14px); letter-spacing: 0.15em; }
+    #won button { margin-top: 26px; padding: 12px 30px; font: 16px "Courier New", monospace; letter-spacing: 0.25em;
+      color: #f1e2b0; background: rgba(60, 45, 20, 0.5); border: 1px solid rgba(241, 226, 176, 0.45); border-radius: 4px;
+      cursor: pointer; }
+    #won button:hover { background: rgba(90, 68, 30, 0.6); }
+
+    /* checking a door (doorcheck.js): "CHECKING" over a bar that fills in 1 s, then the result */
     #check { display: none; position: fixed; left: 0; right: 0; top: 62%; z-index: 2; pointer-events: none;
       text-align: center; color: #d8d4c4; text-shadow: 0 0 6px #000, 0 0 2px #000; }
     #check.checking, #check.result { display: block; }
@@ -72,9 +104,10 @@
 <body>
   <div id="overlay" class="loading">
     <h1>THE EMS ROOMS</h1>
-    <p class="desk-only">W A S D move &middot; mouse look &middot; Shift walk &middot; Space jump &middot; R restart<br>stand at a door to try it</p>
+    <p class="desk-only">W A S D move &middot; mouse look &middot; Shift walk &middot; Space jump &middot; R restart<br>stand at a door to try it &middot; click or F throws a REFUSAL</p>
     <p class="touch-only">left thumb move &middot; right thumb look<br>push further to run &middot; stand at a door to try it</p>
     <p>Calls are pending. Hide from the pager to avoid getting dispatched.</p>
+    <p>Find the EMS break room. REFUSAL forms stun the pager.</p>
     <p class="hint">Somewhere, the coffee's still warm.</p>
     <p class="go" id="go">Loading&hellip;</p>
   </div>
@@ -82,11 +115,20 @@
   <div id="touch">
     <div id="stick"><div></div></div>
     <div id="jump">JUMP</div>
+    <div id="throw" data-n="">THROW</div>
     <div id="restart">&#x21bb;</div>
     <div id="pause">II</div>
   </div>
   <div id="dispatched"><p>YOU'VE BEEN<br>DISPATCHED.</p></div>
   <div id="black"></div>
+  <div id="hold"></div>
+  <div id="toast"></div>
+  <div id="won"><div>
+    <h2>YOU WON</h2>
+    <p>You made it to the EMS break room.<br>The pager won't be paging anyone tonight.</p>
+    <p class="time">FOUND IN <span id="wontime"></span></p>
+    <button id="again">PLAY AGAIN</button>
+  </div></div>
   <div id="check"><p></p><div class="bar"><div></div></div></div>
   <script type="module" src="/src/main.js"></script>
 </body>

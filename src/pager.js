@@ -10,6 +10,9 @@
 // or overlap at the same height are joined by a portal (the middle of where they meet). A rectangle is convex, so the
 // straight line between two points in one stays in the hallway: the route is portal to portal (Dijkstra), from the
 // rectangles the pager is in to the ones you're in, then straight at you.
+//
+// A REFUSAL clipboard thrown into it (refusals.js, user 2026-12-09) stuns it for STUN s: it stops, sags back and
+// down, shakes, its glow stutters, and it can't catch you. When you reach the break room it explodes (effects.js).
 import * as THREE from 'three';
 
 export const SPEED = 5.2 / 1.5;   // m/s (player.js's RUN / 1.5)
@@ -21,6 +24,8 @@ const LOOK_AT = 9;                // m: nearer than this it faces you, else the 
 const CONTACT = 0.6;              // m: rectangles meeting along less than this (a corner) aren't joined
 const STOREY = 2.5;               // m between a point's feet and a rectangle's floor for it to be on it
 const TOUCH = 0.7;                // m from its axis to yours: touching it
+export const STUN = 4;            // s a REFUSAL keeps it still
+const GLOW = 1.2;                 // its glow light's intensity, as world.js makes it
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = THREE.MathUtils.clamp;
@@ -68,6 +73,8 @@ export function makePager({ layout, model, glow, box, start }) {
   let facing = 0;
   let route = [];               // the points ahead: portals' middles, then the target
   let repathIn = 0;
+  let stunned = 0;              // s of stun left
+  let gone = false;             // blown up (the run's won)
   const center = new THREE.Vector3();
   const face = new THREE.Vector3();
   const basis = new THREE.Matrix4();
@@ -160,14 +167,53 @@ export function makePager({ layout, model, glow, box, start }) {
     pos,
     center,                     // its middle (the sound comes from here; audio.js reads it every frame)
     nav,
-    // the player's feet at p: inside its height, within TOUCH of its axis (you'd walk into it: it has no collision)
+    get stunned() { return stunned; },
+    get gone() { return gone; },
+    glow,
+    // the player's feet at p: inside its height, within TOUCH of its axis (you'd walk into it: it has no collision).
+    // Not while it's stunned or gone
     touches: (p, height = 1.8) => {
+      if (stunned > 0 || gone) return false;
       const base = pos.y + hover;
       return Math.hypot(p.x - pos.x, p.z - pos.z) < TOUCH && p.y < base + top && p.y + height > base + bottom;
     },
 
+    // is the point p within r of its body? (its box as it faces, ignoring the sway)
+    hit(p, r) {
+      if (gone) return false;
+      const vx = p.x - model.position.x;
+      const vy = p.y - model.position.y;
+      const vz = p.z - model.position.z;
+      const fx = Math.sin(facing);
+      const fz = Math.cos(facing);
+      const lx = vx * fz - vz * fx;       // along its right (face.z, -face.x)
+      const lz = vx * fx + vz * fz;       // along its face
+      return lx > box.min.x - r && lx < box.max.x + r && lz > box.min.z - r && lz < box.max.z + r &&
+        vy > bottom - r && vy < top + r;
+    },
+
+    // a REFUSAL hit it: it stops for secs (again from the start if it was already stunned)
+    stun(secs = STUN) {
+      stunned = secs;
+      route = [];
+      repathIn = 0;
+    },
+
+    // blown up: gone until the next run's spawn
+    explode() {
+      gone = true;
+      stunned = 0;
+      model.visible = false;
+    },
+
     // a new run: somewhere at random (by floor area), SPAWN_PATH m along the hallways from the player's start (feet)
     spawn(from) {
+      gone = false;
+      stunned = 0;
+      model.visible = true;
+      glow.intensity = GLOW;
+      glow.color.set(0x8fb4ff);         // (the explosion's flash borrows it)
+      glow.distance = 4;
       const pf = place(from);
       const pool = rects.filter((r) => r.ya === r.yb && (r.x1 - r.x0) * (r.z1 - r.z0) > 4);
       const area = pool.map((r) => (r.x1 - r.x0) * (r.z1 - r.z0));
@@ -193,8 +239,13 @@ export function makePager({ layout, model, glow, box, start }) {
       this.pose(0);
     },
 
-    // toward the player (feet at target): a new route every REPATH s, along it at SPEED
+    // toward the player (feet at target): a new route every REPATH s, along it at SPEED; still while stunned
     chase(dt, target) {
+      if (gone) return;
+      if (stunned > 0) {
+        stunned = Math.max(0, stunned - dt);
+        return;
+      }
       if ((repathIn -= dt) <= 0) {
         repathIn = REPATH;
         const t = place(target);
@@ -241,13 +292,23 @@ export function makePager({ layout, model, glow, box, start }) {
       facing += clamp(diff, -TURN * dt, TURN * dt);
     },
 
-    // the model where it is, bobbing and swaying, its glow in front of its face
+    // the model where it is, bobbing and swaying, its glow in front of its face; stunned, sagging back and down,
+    // shaking, the glow stuttering
     pose(t) {
+      if (gone) return;
       face.set(Math.sin(facing), 0, Math.cos(facing));
       right.set(face.z, 0, -face.x);
       model.quaternion.setFromRotationMatrix(basis.makeBasis(right, up, face));
       model.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.sin(t * 0.6) * 0.015));
-      model.position.set(pos.x, pos.y + hover + Math.sin(t * 0.9) * 0.05, pos.z);
+      // the sag: in over 0.15 s, out over the last 0.6
+      const sag = stunned > 0 ? Math.min(1, (STUN - stunned) / 0.15) * Math.min(1, stunned / 0.6) : 0;
+      if (sag > 0) {
+        model.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0),
+          -0.38 * sag + Math.sin(t * 29) * 0.035 * sag));
+        model.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(t * 17) * 0.05 * sag));
+      }
+      glow.intensity = sag > 0 ? (Math.random() < 0.35 ? GLOW * 0.8 : GLOW * 0.05) : GLOW;
+      model.position.set(pos.x, pos.y + hover - 0.28 * sag + Math.sin(t * 0.9) * 0.05, pos.z);
       center.copy(model.position).add(new THREE.Vector3(0, 1.0, 0));
       glow.position.copy(model.position).add(new THREE.Vector3(0, 1.1, 0)).addScaledVector(face, 0.9);
     },

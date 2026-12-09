@@ -10,6 +10,8 @@ import { Player, updateDoors } from './player.js';
 import { Sound } from './audio.js';
 import { TouchControls } from './touch.js';
 import { DoorCheck } from './doorcheck.js';
+import { Refusals } from './refusals.js';
+import { Effects } from './effects.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -86,6 +88,21 @@ const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Mat
 const player = new Player(camera, world, renderer.domElement);
 const sound = new Sound();
 let soundReady = null;
+// the REFUSAL clipboards (refusals.js): picked up, thrown (click or F; THROW on a phone) to stun the pager; the
+// explosion when you win (effects.js). The camera carries the one in your hand, so it's in the scene
+scene.add(camera);
+const fx = new Effects(scene);
+const refusals = new Refusals(scene, camera, world, {
+  anisotropy: renderer.capabilities.getMaxAnisotropy(), touch: TOUCH,
+  onPickup: () => sound.ready && sound.pickup(),
+  onThrow: () => sound.ready && sound.throwIt(),
+  onHit: (p, dir) => {
+    world.pager.stun();
+    fx.sparks(p, dir, world.pager.pos.y);
+    if (sound.ready) sound.stun(p.distanceTo(camera.position));
+  },
+  onClatter: (p) => sound.ready && sound.clatter(p.distanceTo(camera.position)),
+});
 player.onStep = (kind, wading) => sound.ready && sound.step(kind, wading);
 player.onLand = () => sound.ready && sound.land();
 player.onLocked = (kind) => sound.ready && sound.rattle(kind);
@@ -95,6 +112,7 @@ const doorCheck = new DoorCheck(world, {
   onUnlock: () => sound.ready && sound.unlock(),
 });
 world.newRun();
+refusals.newRun(player.pos);
 player.update(0);
 renderer.compile(scene, camera);
 overlay.classList.remove('loading');
@@ -102,7 +120,8 @@ go.textContent = TOUCH ? 'Tap to enter' : 'Click to enter';
 
 // touch: no pointer lock; the game runs while `playing` (the overlay's tap starts it, the pause button stops it)
 let playing = false;
-const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(false), onRestart: () => restart() });
+const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(false), onRestart: () => restart(),
+  onThrow: () => throwRefusal() });
 function setPlaying(on) {
   playing = on;
   document.body.classList.toggle('playing', on);
@@ -128,6 +147,7 @@ overlay.addEventListener('click', async () => {
 });
 document.addEventListener('visibilitychange', () => { if (TOUCH && document.hidden && playing) setPlaying(false); });
 document.addEventListener('pointerlockchange', () => {
+  if (wonAt >= 0) return;     // the win card's up: no pause overlay, the sound plays on
   const locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
   if (!locked) go.textContent = 'Click to continue';
@@ -169,13 +189,74 @@ function die() {
 }
 function restart() {
   if (diedAt >= 0) return;
+  wonAt = -1;
+  shake = 0;
+  document.body.classList.remove('won');
+  for (const a of wonCard.getAnimations()) a.cancel();
   player.respawn();
   world.newRun();
+  refusals.newRun(player.pos);
+  fx.clear();
   doorCheck && doorCheck.reset();
+  runStart = t;
   fade(black, [{ opacity: 1 }, { opacity: 0 }], 700);
 }
+
+// the break room reached (user, 2026-12-09: "if the player finds the break room and enters it, the pager explodes
+// and a message pops up saying they won the game, with an option to restart it"): wherever it is, it blows up (the
+// boom, the floor shaking under you); then the card, and the pointer's freed to click PLAY AGAIN
+const WIN_CARD = 1.7;       // s from the explosion to the card
+const wonCard = document.getElementById('won');
+let wonAt = -1;             // performance.now() of the win, or -1
+let runStart = 0;           // t at the run's start
+let shake = 0;              // m, dying away
+const shakeAt = new THREE.Vector3();
+function win() {
+  wonAt = performance.now();
+  player.vel.set(0, 0, 0);
+  player.moving = 0;
+  touch && touch.reset();
+  doorCheck && doorCheck.reset();
+  const c = world.pager.center.clone();
+  const d = c.distanceTo(camera.position);
+  fx.explode(c, world.pager.pos.y, world.pager.glow);
+  world.pager.explode();
+  if (sound.ready) sound.explode(d);
+  shakeAt.copy(camera.position);
+  shake = 0.09 * THREE.MathUtils.clamp(1 - d / 45, 0.3, 1);
+  const secs = Math.round(t - runStart);
+  document.getElementById('wontime').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const at = wonAt;
+  setTimeout(() => {
+    if (wonAt !== at) return;
+    document.body.classList.add('won');
+    fade(wonCard, [{ opacity: 0 }, { opacity: 1 }], 900);
+    if (sound.ready) sound.win();
+    if (!TOUCH && document.pointerLockElement) document.exitPointerLock();
+  }, WIN_CARD * 1000);
+}
+function playAgain() {
+  restart();
+  if (!TOUCH && !DEBUG) renderer.domElement.requestPointerLock();
+  sound.ctx?.resume();
+}
+document.getElementById('again').addEventListener('click', (e) => { e.stopPropagation(); playAgain(); });
+document.getElementById('again').addEventListener('pointerdown', (e) => e.stopPropagation());
+
+// throwing a REFUSAL: the left button or F on a computer (in the game), THROW on a phone
+function throwRefusal() {
+  if (diedAt < 0 && wonAt < 0) refusals.throw(player);
+}
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (e.button === 0 && document.pointerLockElement === renderer.domElement) throwRefusal();
+});
+
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyR' && !e.repeat && (DEBUG || document.pointerLockElement === renderer.domElement)) restart();
+  if (e.repeat) return;
+  const inGame = DEBUG || document.pointerLockElement === renderer.domElement;
+  if (e.code === 'KeyR' && wonAt >= 0) playAgain();
+  else if (e.code === 'KeyR' && inGame) restart();
+  if (e.code === 'KeyF' && inGame) throwRefusal();
 });
 
 const timer = new THREE.Timer();
@@ -186,14 +267,25 @@ renderer.setAnimationLoop((now) => {
   timer.update(now);
   const dt = Math.min(timer.getDelta(), 1 / 20);
   t += dt;
-  const active = DEBUG || playing || document.pointerLockElement === renderer.domElement;
+  const won = wonAt >= 0;
+  const active = DEBUG || playing || won || document.pointerLockElement === renderer.domElement;
   const dying = diedAt >= 0;
   renderer.info.reset();
-  if (active && !dying) {
+  if (active && !dying && !won) {
     player.update(dt);
     world.pager.chase(dt, player.pos);      // it hunts you (pager.js)
     if (doorCheck) doorCheck.update(dt, player);
     if (world.pager.touches(player.pos)) die();
+    else if (world.inBreakRoom(player.pos)) win();
+  }
+  if (active) {
+    refusals.update(dt, t, player, !dying && !won);
+    fx.update(dt);
+  }
+  if (shake > 0) {
+    camera.position.copy(shakeAt).add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+      .multiplyScalar(shake * 2));
+    shake = Math.max(0, shake - dt * 0.09);
   }
   grade.uniforms.dead.value = dying ? Math.min(1, (now - diedAt) / 800) : 0;
   updateDoors(world.doors, dt);
@@ -224,4 +316,4 @@ function adapt(dt) {
   }
 }
 
-window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart };   // for debugging from the console
+window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win };   // for debugging from the console

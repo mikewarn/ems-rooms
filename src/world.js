@@ -405,6 +405,16 @@ export async function loadWorld(scene, onProgress,
     breakDoor.openTo = into * 1.35;
     breakDoor.vel = into * 2.0;
   };
+  // is the player (feet at p) in the break room? well inside it, past its doorway (main.js: the run's won)
+  const rel = new THREE.Vector3();
+  world.inBreakRoom = (p) => {
+    if (!chosen || !BR || breakDoor?.locked) return false;
+    const [x0, x1, , y1] = BR.inside_cm.map((v) => v / 100);
+    rel.subVectors(p, room.position);
+    const lx = -rel.dot(axis(chosen.x_axis));      // the room's x (-x_axis) and y (-y_axis, into the room)
+    const ly = -rel.dot(axis(chosen.y_axis));
+    return Math.abs(rel.y) < 1.2 && lx > x0 + 0.1 && lx < x1 - 0.1 && ly > 0.9 && ly < y1;
+  };
   world.update = (t, dt, eye) => {
     // which fixtures the eye can see: a few a frame, all at once after a jump (the start, a respawn)
     const jumped = eye.distanceToSquared(last) > 4;

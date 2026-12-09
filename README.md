@@ -15,10 +15,10 @@ npm run dev          # http://localhost:5173 ; add ?debug to play without the mo
 re-exposed as 16 (K) test kinds on every hallway wall (every 0.6 m) and ceiling the rays find, ~15,000 on the current level
 (or N; the rays add ~2 s to the load), and a kind with no mesh (it warns); `__game.world.props.visible` toggles them, to compare draw calls and frame time.
 
-Controls: WASD move, mouse look, Shift walk, Space jump, R restart (a new run), Esc to release the mouse. On a phone or
-tablet (a coarse pointer with touch; `?touch` forces it anywhere): a stick where the left thumb lands (a little push
-walks, past 60 % of its reach runs), drag on the right half to look, JUMP, ↻ to restart, II to pause, stand at a door
-to try it (below); the first tap starts the sound (iOS needs it) and asks for fullscreen where the browser allows
+Controls: WASD move, mouse look, Shift walk, Space jump, left click or F to throw a REFUSAL, R restart (a new run), Esc
+to release the mouse. On a phone or tablet (a coarse pointer with touch; `?touch` forces it anywhere): a stick where the
+left thumb lands (a little push walks, past 60 % of its reach runs), drag on the right half to look, JUMP, THROW (while
+you carry a REFUSAL), ↻ to restart, II to pause, stand at a door to try it (below); the first tap starts the sound (iOS needs it) and asks for fullscreen where the browser allows
 (Android). Held either way up: the view and the controls follow the screen as it turns.
 
 ## Rebuild the assets (after the Unreal project's meshes change)
@@ -95,6 +95,24 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   room. Any other: "LOCKED / keep looking" (up 2.2 s) and the handle rattles. Step away to try the same door again.
   The break room's door stays shut until checked, on a computer too. (The bar counts game time, which runs slow under
   20 fps: in the browser pane, at ~13 fps, 1 s took ~1.5 s.)
+- REFUSAL clipboards (`src/refusals.js`, user 2026-12-09: "a clipboard with text that says 'refusal' on the top...
+  no more than 3... randomly distributed across the map that float in the middle of the hallway for the player to pick
+  up, and they can use a throw button to throw it at the pager" to stun it "for a brief amount of time"). Each run, 3
+  of them over the middle of hallways (the pager's nav rectangles, not in a pool), at least 12 m from the start and
+  22 m apart, upstairs or in the basement, 1.15 m up, bobbing and turned to face you, the form glowing a little so it
+  shows in the dark. A letter-size hardboard clipboard with a steel clip, drawn in three.js (no Blender mesh), the form
+  a canvas: REFUSAL / OF TREATMENT AND / OR TRANSPORT, the fields, the small print, the signature lines. Walk into one
+  to pick it up (a tip the first time); you can carry all three, one shows in your right hand, the count under the
+  crosshair (THROW ×2 on a phone). Thrown, it flies where you look at 18 m/s, flat and spinning, with a little lift
+  (3.5 m/s² of gravity until it hits something). Into the pager: stunned for 4 s (`STUN` in pager.js): it stops, sags
+  back and down, shakes, its glow and its tones stutter, sparks fly, and it can't catch you; the clipboard is spent.
+  Into a wall: it drops, lies on the floor still glowing, and can be picked up again.
+- Winning (user 2026-12-09: "if the player finds the break room and enters it, the pager explodes and a message pops
+  up saying they won the game, with an option to restart it"): well inside the break room (past its doorway), the
+  pager blows up wherever it is (`src/effects.js`: a flash from its own glow light, a soft fireball, embers, shards of
+  its housing bouncing on the floor, smoke; a boom duller with distance, the floor shaking under you); 1.7 s later the
+  card: YOU WON, "You made it to the EMS break room. The pager won't be paging anyone tonight.", the run's time, PLAY
+  AGAIN (or R) for a new run. On a computer the mouse is freed to click it.
 - Sound: the pager's page / alert crossfade by distance (25 m range: user 2026-12-08, it was the Unreal level's 16),
   muffled through walls and floors; footsteps, landing, breathing (the running breath gets heavier the longer you run,
   and stays heavy for a while after; 3 dB down since the user's "lower the breathing volume a little bit");
@@ -142,6 +160,17 @@ Done (2026-12-08):
     the `trim` / `flat` builders (it's called once, on the run `PR`, at t 0, floor z 0). Place it with
     `put(kind, run, t, z)` on a wall, or `put_at(kind, origin, quarter_turns)` on the ceiling or at a corner.
   - Text that differs per door (room numbers, labels) stays in `SM_Details`.
+
+Done (2026-12-09):
+- The REFUSAL clipboards and the win (see What it does).
+- Checked (?debug in the browser pane; it ran at 1-3 fps this time, throttled, so the flights were also stepped in
+  code): three placed per run (one upstairs, two in the basement, say); one floating in a dark hallway, REFUSAL
+  readable at 1-3 m; picked up (the tip, REFUSAL under the crosshair, the clipboard in hand); thrown down hallway A
+  into the pager 7 m off: stunned 4 s, standing still, then chasing again; a throw into a wall landed and was picked
+  up again; the explosion seen from 5 m (flash, fireball, shards, shake); walking into the break room (H-911) blew it up
+  and brought up the card; PLAY AGAIN gave a new run (another break room, the pager back, three new clipboards). On
+  a 375 x 812 phone (`?touch`): THROW ×2 over JUMP, a press threw one, the card over hidden controls, PLAY AGAIN.
+  No console errors; `npm run build` passes. Not heard here: the new sounds.
 
 Done (2026-12-08, after the board):
 - Breathing 3 dB quieter; the pager heard to 25 m (half level at 10 m, 18 % at 17 m); the door check on computers too,

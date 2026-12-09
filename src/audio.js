@@ -6,6 +6,8 @@
 //              running breath builds the longer you run (its heavy end loops), a calm breath when you stop
 //  rooms       reverb: hallways 1.3 s, basement 4 s and dark, the pool wing 3.2 s and bright
 //  doors       a locked door's handle rattled (synthesised): a patient room's latch, a utility room's heavy steel
+//  refusals    (synthesised) a clipboard picked up, thrown, clattering, hitting the pager (a thwack and its tones
+//              glitching out while it's stunned); the pager exploding; a warm chord when you've won
 import * as THREE from 'three';
 
 const FILES = ['SW_Pager_Far', 'SW_Pager_Near', 'SW_Breath_Run', 'SW_Breath_Idle',
@@ -140,7 +142,8 @@ export class Sound {
     this.occl.frequency.value = 20000;
     this.occlGain = ctx.createGain();
     this.pagerOut = ctx.createGain();       // ducked under the death card's alert
-    this.occl.connect(this.occlGain).connect(this.panner).connect(this.pagerOut).connect(this.bus);
+    this.pagerFx = ctx.createGain();        // stuttering while it's stunned, silent once it's blown up
+    this.occl.connect(this.occlGain).connect(this.panner).connect(this.pagerFx).connect(this.pagerOut).connect(this.bus);
     this.far = this.loopSource('SW_Pager_Far', this.occl);
     this.near = this.loopSource('SW_Pager_Near', this.occl);
 
@@ -189,6 +192,104 @@ export class Sound {
 
   rattle(kind) { rattle(this.ctx, this.bus, this.noise, kind, this.ctx.currentTime + 0.005); }
 
+  // the pieces of the synthesised effects: a filtered noise burst, an enveloped tone (freq may glide to freqEnd)
+  burst(t, { dur, gain, freq, freqEnd, q = 1, type = 'bandpass', attack = 0.002, dest = this.bus }) {
+    const ctx = this.ctx;
+    const s = ctx.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    const f = new BiquadFilterNode(ctx, { type, frequency: freq, Q: q });
+    if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    s.connect(f).connect(g).connect(dest);
+    s.start(t, Math.random() * 0.5);
+    s.stop(t + dur + 0.05);
+  }
+
+  tone(t, { dur, gain, freq, freqEnd, type = 'sine', attack = 0.003, dest = this.bus }) {
+    const ctx = this.ctx;
+    const o = new OscillatorNode(ctx, { type, frequency: freq });
+    if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+    return o;
+  }
+
+  // how loud something d m away is (no panner for these: they're short)
+  near(d) { return 1 / (1 + Math.max(0, d - 2) / 6); }
+
+  // a clipboard picked up: the form rustling, the clip snapping
+  pickup() {
+    const t = this.ctx.currentTime + 0.005;
+    this.burst(t, { dur: 0.09, gain: 0.3, freq: 3800, q: 0.8 });
+    this.burst(t + 0.07, { dur: 0.13, gain: 0.22, freq: 2500, q: 0.7 });
+    this.burst(t + 0.17, { dur: 0.03, gain: 0.7, freq: 3300, q: 7 });
+    this.tone(t + 0.17, { dur: 0.05, gain: 0.05, freq: 2900, type: 'square' });
+  }
+
+  // thrown: a whoosh
+  throwIt() {
+    const t = this.ctx.currentTime + 0.005;
+    this.burst(t, { dur: 0.32, gain: 0.45, freq: 500, freqEnd: 2200, q: 1.3, attack: 0.08 });
+  }
+
+  // against a wall or the floor, d m off: hardboard knocking
+  clatter(d) {
+    const t = this.ctx.currentTime + 0.005;
+    const k = this.near(d);
+    this.burst(t, { dur: 0.07, gain: 0.8 * k, freq: 900, q: 3 });
+    this.burst(t, { dur: 0.05, gain: 0.5 * k, freq: 300, type: 'lowpass', q: 1 });
+    this.burst(t + 0.09, { dur: 0.05, gain: 0.35 * k, freq: 1200, q: 3 });
+  }
+
+  // into the pager, d m off: a thwack on its plastic, a thump, its electronics glitching down
+  stun(d) {
+    const t = this.ctx.currentTime + 0.005;
+    const k = this.near(d);
+    this.burst(t, { dur: 0.09, gain: 1.1 * k, freq: 1800, type: 'lowpass', q: 1 });
+    this.tone(t, { dur: 0.2, gain: 0.6 * k, freq: 170, freqEnd: 80 });
+    const o = this.tone(t + 0.02, { dur: 0.7, gain: 0.09 * k, freq: 1400, type: 'square' });
+    for (let i = 0, f = 1400; i < 12; i++, f *= 0.82) o.frequency.setValueAtTime(f * (0.8 + Math.random() * 0.4), t + 0.02 + i * 0.055);
+  }
+
+  // it blows up, d m off: a boom rolling down, a sub thump, debris crackling
+  explode(d) {
+    const t = this.ctx.currentTime + 0.01;
+    const k = 0.35 + 0.65 * this.near(d / 3);
+    const dull = 600 + 2400 * this.near(d / 2);        // further off, duller
+    this.burst(t, { dur: 2.8, gain: 1.3 * k, freq: dull, freqEnd: 140, type: 'lowpass', q: 0.7, attack: 0.004 });
+    this.tone(t, { dur: 1.3, gain: 1.1 * k, freq: 72, freqEnd: 30 });
+    for (let i = 0; i < 26; i++) {
+      this.burst(t + 0.05 + Math.random() ** 1.6 * 1.4, { dur: 0.012 + Math.random() * 0.02,
+        gain: (0.15 + Math.random() * 0.4) * k, freq: Math.min(dull * 1.5, 1000 + Math.random() * 3500), q: 4 });
+    }
+  }
+
+  // you won: a warm chord swelling and dying away
+  win() {
+    const t = this.ctx.currentTime + 0.05;
+    [261.63, 329.63, 392.0, 523.25, 659.25].forEach((f, i) => {
+      for (const det of [-0.12, 0.12]) {
+        const o = new OscillatorNode(this.ctx, { type: 'triangle', frequency: f * 2 ** (det / 12) });
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.035, t + 0.5 + i * 0.12);
+        g.gain.setTargetAtTime(0, t + 1.6 + i * 0.12, 1.1);
+        o.connect(g).connect(this.bus);
+        o.start(t);
+        o.stop(t + 8);
+      }
+    });
+  }
+
   unlock() { rattle(this.ctx, this.bus, this.noise, 'unlock', this.ctx.currentTime + 0.005); }
 
   // dispatched: the pager's alert right in your ears for secs, fading out with the card; its own loops and the
@@ -234,6 +335,11 @@ export class Sound {
     this.panner.positionX.value = c.x; this.panner.positionY.value = c.y; this.panner.positionZ.value = c.z;
     const d = p.distanceTo(c);
     const k = THREE.MathUtils.clamp((d - 2.5) / 2.5, 0, 1);       // 0 all alert .. 1 all page
+    // stunned: its tones stutter, mostly gone; blown up: silent
+    const pg = world.pager;
+    if (pg.gone) smooth(this.pagerFx.gain, 0, ctx, 0.01);
+    else if (pg.stunned > 0) smooth(this.pagerFx.gain, Math.random() < 0.25 ? 0.5 : 0.03, ctx, 0.01);
+    else smooth(this.pagerFx.gain, 1, ctx, 0.15);
     smooth(this.far.gain, Math.sin(k * Math.PI / 2) * farCurve(d) * 0.55, ctx);
     smooth(this.near.gain, Math.cos(k * Math.PI / 2) * 0.55, ctx);
     if (d < RANGE) {
