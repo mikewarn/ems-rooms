@@ -88,20 +88,26 @@ const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Mat
 const player = new Player(camera, world, renderer.domElement);
 const sound = new Sound();
 let soundReady = null;
+// a sound effect, only once the sound's started, and never allowed to stop the game if it fails (a throw inside the
+// frame loop ends the loop)
+const sfx = (play) => {
+  if (!sound.ready) return;
+  try { play(); } catch (e) { console.error(e); }
+};
 // the REFUSAL clipboards (refusals.js): picked up, thrown (click or F; THROW on a phone) to stun the pager; the
 // explosion when you win (effects.js). The camera carries the one in your hand, so it's in the scene
 scene.add(camera);
 const fx = new Effects(scene);
 const refusals = new Refusals(scene, camera, world, {
   anisotropy: renderer.capabilities.getMaxAnisotropy(), touch: TOUCH,
-  onPickup: () => sound.ready && sound.pickup(),
-  onThrow: () => sound.ready && sound.throwIt(),
+  onPickup: () => sfx(() => sound.pickup()),
+  onThrow: () => sfx(() => sound.throwIt()),
   onHit: (p, dir) => {
     world.pager.stun();
     fx.sparks(p, dir, world.pager.pos.y);
-    if (sound.ready) sound.stun(p.distanceTo(camera.position));
+    sfx(() => sound.stun(p.distanceTo(camera.position)));
   },
-  onClatter: (p) => sound.ready && sound.clatter(p.distanceTo(camera.position)),
+  onClatter: (p) => sfx(() => sound.clatter(p.distanceTo(camera.position))),
 });
 player.onStep = (kind, wading) => sound.ready && sound.step(kind, wading);
 player.onLand = () => sound.ready && sound.land();
@@ -217,13 +223,8 @@ function win() {
   player.moving = 0;
   touch && touch.reset();
   doorCheck && doorCheck.reset();
-  const c = world.pager.center.clone();
-  const d = c.distanceTo(camera.position);
-  fx.explode(c, world.pager.pos.y, world.pager.glow);
-  world.pager.explode();
-  if (sound.ready) sound.explode(d);
-  shakeAt.copy(camera.position);
-  shake = 0.09 * THREE.MathUtils.clamp(1 - d / 45, 0.3, 1);
+  // the card first, so nothing after can keep it away (user, 2026-12-09: the pager blew up and no card came: the
+  // explosion's sound threw before this was set)
   const secs = Math.round(t - runStart);
   document.getElementById('wontime').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   const at = wonAt;
@@ -231,9 +232,16 @@ function win() {
     if (wonAt !== at) return;
     document.body.classList.add('won');
     fade(wonCard, [{ opacity: 0 }, { opacity: 1 }], 900);
-    if (sound.ready) sound.win();
+    sfx(() => sound.win());
     if (!TOUCH && document.pointerLockElement) document.exitPointerLock();
   }, WIN_CARD * 1000);
+  const c = world.pager.center.clone();
+  const d = c.distanceTo(camera.position);
+  fx.explode(c, world.pager.pos.y, world.pager.glow);
+  world.pager.explode();
+  sfx(() => sound.explode(d));
+  shakeAt.copy(camera.position);
+  shake = 0.09 * THREE.MathUtils.clamp(1 - d / 45, 0.3, 1);
 }
 function playAgain() {
   restart();

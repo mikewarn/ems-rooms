@@ -224,7 +224,8 @@ export class Sound {
   }
 
   // how loud something d m away is (no panner for these: they're short)
-  near(d) { return 1 / (1 + Math.max(0, d - 2) / 6); }
+  // (not near(): this.near is the pager's alert loop)
+  falloff(d) { return 1 / (1 + Math.max(0, d - 2) / 6); }
 
   // a clipboard picked up: the form rustling, the clip snapping
   pickup() {
@@ -244,7 +245,7 @@ export class Sound {
   // against a wall or the floor, d m off: hardboard knocking
   clatter(d) {
     const t = this.ctx.currentTime + 0.005;
-    const k = this.near(d);
+    const k = this.falloff(d);
     this.burst(t, { dur: 0.07, gain: 0.8 * k, freq: 900, q: 3 });
     this.burst(t, { dur: 0.05, gain: 0.5 * k, freq: 300, type: 'lowpass', q: 1 });
     this.burst(t + 0.09, { dur: 0.05, gain: 0.35 * k, freq: 1200, q: 3 });
@@ -253,7 +254,7 @@ export class Sound {
   // into the pager, d m off: a thwack on its plastic, a thump, its electronics glitching down
   stun(d) {
     const t = this.ctx.currentTime + 0.005;
-    const k = this.near(d);
+    const k = this.falloff(d);
     this.burst(t, { dur: 0.09, gain: 1.1 * k, freq: 1800, type: 'lowpass', q: 1 });
     this.tone(t, { dur: 0.2, gain: 0.6 * k, freq: 170, freqEnd: 80 });
     const o = this.tone(t + 0.02, { dur: 0.7, gain: 0.09 * k, freq: 1400, type: 'square' });
@@ -263,8 +264,8 @@ export class Sound {
   // it blows up, d m off: a boom rolling down, a sub thump, debris crackling
   explode(d) {
     const t = this.ctx.currentTime + 0.01;
-    const k = 0.35 + 0.65 * this.near(d / 3);
-    const dull = 600 + 2400 * this.near(d / 2);        // further off, duller
+    const k = 0.35 + 0.65 * this.falloff(d / 3);
+    const dull = 600 + 2400 * this.falloff(d / 2);        // further off, duller
     this.burst(t, { dur: 2.8, gain: 1.3 * k, freq: dull, freqEnd: 140, type: 'lowpass', q: 0.7, attack: 0.004 });
     this.tone(t, { dur: 1.3, gain: 1.1 * k, freq: 72, freqEnd: 30 });
     for (let i = 0; i < 26; i++) {

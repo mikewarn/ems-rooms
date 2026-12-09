@@ -161,6 +161,14 @@ Done (2026-12-08):
     `put(kind, run, t, z)` on a wall, or `put_at(kind, origin, quarter_turns)` on the ceiling or at a corner.
   - Text that differs per door (room numbers, labels) stays in `SM_Details`.
 
+Fixed (2026-12-09, the user's first win on the live site: "The pager exploded but there was no 'you won' title"): the
+  sound effects' distance helper was named `near()`, the same as the pager's alert loop (`this.near`), so with the sound
+  started (it never was in the scripted tests) the explosion's sound threw before the card was scheduled, and a
+  clipboard hitting the pager or a wall would have thrown inside the frame loop and frozen the game. It's `falloff()`
+  now; main.js plays every new effect through `sfx()` (a failing sound is logged, never stops the game) and schedules the
+  card before the explosion. Checked with the sound started, through the game's own loop: a pickup, a throw stunning the
+  pager, the door check unlocking B-130, walking in, the explosion, the card; every new sound played without an error.
+
 Done (2026-12-09):
 - The REFUSAL clipboards and the win (see What it does).
 - Checked (?debug in the browser pane; it ran at 1-3 fps this time, throttled, so the flights were also stepped in
