@@ -3,9 +3,11 @@
 // DeviceOrientationControls formula, the screen's own rotation taken out); each reading, the change in where the phone's
 // back points is turned (about the world's up) and looked (up and down) on top of the thumb's look. So it starts from
 // wherever the view is, works however the phone's tilted, and doesn't drift (the phone fuses its own sensors).
-// Off until the player taps GYRO (user 2026-12-10: "the user presses the gyro button to activate the feature"; it had
-// started with the game, and a phone that refused said MOTION ACCESS WAS DENIED as the game began), every visit: that
-// tap asks (an iPhone asks only inside a tap: Motion & Orientation Access).
+// Offered as the game first starts (main.js, in that tap: user 2026-12-10, "I want that allow prompt to be presented
+// automatically right after the player starts the game instead of after the gyro button is pressed"), quietly: refused
+// or no motion, it says nothing (the first time it started with the game, a phone that refused said MOTION ACCESS WAS
+// DENIED as the game began). After that GYRO turns it on and off, and says why when it can't (an iPhone asks only
+// inside a tap: Motion & Orientation Access).
 // Embedded in another site's page (an iframe), an iPhone gives the game no motion at all, whatever the frame allows
 // (user 2026-12-10, on an iPhone in Safari and Chrome: "gyro still isnt working"). So the embedding page can do it (the
 // Squarespace Code block, README "Publish"): the game says hello to its parent; a parent that answers { emsrooms: 'host' }
@@ -29,15 +31,16 @@ export class Gyro {
   constructor(player, { onReady, onUnavailable, onCancel, onHost, onAsking, onAsked } = {}) {
     this.player = player;
     this.onReady = onReady;             // its first reading after a start: it works
-    this.onUnavailable = onUnavailable; // ('denied' | 'none')
-    this.onCancel = onCancel;           // the parent's "Not now"
+    this.onUnavailable = onUnavailable; // ('denied' | 'none', quiet)
+    this.onCancel = onCancel;           // the parent's "Not now" (quiet)
     this.onHost = onHost;               // a parent that asks for the game
     this.onAsking = onAsking;           // the parent's note is up (hold the game) ...
     this.onAsked = onAsked;             // ... and answered
     this.supported = typeof DeviceOrientationEvent !== 'undefined';
     this.host = null;                   // the embedding page, when it asks and passes the readings in
     this.viaHost = false;               // (this start's readings come from it)
-    this.want = false;                  // (GYRO's tap)
+    this.want = false;                  // (GYRO's tap, or the game's start)
+    this.quiet = false;                 // (this start was the game's: a failure says nothing)
     this.listening = false;
     this.active = false;        // the game's running (main.js): turns only then
     this.last = null;           // { yaw, pitch, screen } at the last reading
@@ -56,10 +59,11 @@ export class Gyro {
   get on() { return (this.supported || !!this.host) && this.want; }
 
   // inside a tap: ask the parent, or the phone (an iPhone; it must be in the tap), then listen
-  start() {
+  start(quiet = false) {
     if (!this.on || this.listening) return;
     this.listening = true;
     this.got = false;
+    this.quiet = quiet;
     this.viaHost = !!this.host;
     if (this.viaHost) {
       this.host.postMessage({ emsrooms: 'motion-start' }, '*');
@@ -89,13 +93,13 @@ export class Gyro {
   fail(why) {
     this.stop();
     this.want = false;
-    this.onUnavailable?.(why);
+    this.onUnavailable?.(why, this.quiet);
   }
 
-  // GYRO (a tap): on (asking, if the phone asks) or off
-  toggle() {
+  // GYRO (a tap), or the game's start (quiet): on (asking, if the phone asks) or off
+  toggle(quiet = false) {
     this.want = !this.want;
-    if (this.want) this.start();
+    if (this.want) this.start(quiet);
     else this.stop();
     return this.want;
   }
@@ -124,7 +128,7 @@ export class Gyro {
         this.onAsked?.();
         this.listening = false;
         this.want = false;
-        this.onCancel?.();
+        this.onCancel?.(this.quiet);
         break;
     }
   }

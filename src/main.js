@@ -136,15 +136,20 @@ const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(fal
 // (no sensor, or an embedding page's frame that gets no motion): GYRO goes (body.gyro-na). Embedded on a page that asks
 // for the game (an iPhone's only way in a frame), the game holds (paused) while that page's question is up.
 let heldForGyro = false;
+let gyroOffered = false;
 const gyro = TOUCH ? new Gyro(player, {
   onReady: () => refusals.say('GYRO ON<span>turn the phone to look around</span>', 2),
   onHost: () => document.body.classList.remove('gyro-na'),
   onAsking: () => { if (playing) { heldForGyro = true; setPlaying(false); } },
   onAsked: () => { if (heldForGyro) { heldForGyro = false; setPlaying(true); } },
-  onCancel: () => { document.body.classList.remove('gyro-on'); refusals.say('GYRO OFF', 1.2); },
-  onUnavailable: (why) => {
+  onCancel: (quiet) => {
+    document.body.classList.remove('gyro-on');
+    refusals.say(quiet ? 'GYRO OFF<span>tap GYRO (top right) to turn it on</span>' : 'GYRO OFF', quiet ? 3 : 1.2);
+  },
+  onUnavailable: (why, quiet) => {
     document.body.classList.remove('gyro-on');
     if (why === 'none') document.body.classList.add('gyro-na');
+    if (quiet) return;    // (offered as the game started: no news the player didn't ask for)
     const own = self !== top && !gyro.host ? '; it may work on the game\'s own page' : '';
     refusals.say(`${why === 'none' ? 'TURNING THE PHONE ISN\'T AVAILABLE HERE' : 'MOTION ACCESS WAS DENIED'}` +
       `<span>your thumb still looks around${own}</span>`, 4);
@@ -175,6 +180,14 @@ overlay.addEventListener('click', async () => {
   if (TOUCH) {
     document.body.classList.add('gyro-asked');   // (the start screen's motion note has been read: not on a pause)
     setPlaying(true);
+    // turning the phone to look, offered as the game first starts (user 2026-12-10: "I want that allow prompt to be
+    // presented automatically right after the player starts the game"), in this tap (an iPhone asks only inside one)
+    // and before the fullscreen request (which uses the tap up); embedded, only on a page that asks for the game (any
+    // other frame gets no motion on an iPhone); quietly (gyro.js)
+    if (gyro && !gyroOffered && (self === top || gyro.host)) {
+      gyroOffered = true;
+      if (!gyro.want) document.body.classList.toggle('gyro-on', gyro.toggle(true));
+    }
     // fullscreen where the browser allows it (Android, also inside an iframe that allows it; iOS Safari has none for a
     // page); either way up: the view and the controls follow the screen as it turns
     document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {});
