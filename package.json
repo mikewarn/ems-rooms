@@ -8,9 +8,13 @@
     "level": "node tools/blender.mjs tools/make_level.py",
     "assets": "node tools/blender.mjs tools/export_level.py",
     "stretcher": "node tools/blender.mjs tools/export_stretcher.py",
+    "ambulance": "node tools/blender.mjs tools/export_ambulance.py",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "rave-audio": "node tools/blender.mjs tools/make_rave_audio.py",
+    "dj": "node tools/blender.mjs tools/export_dj.py",
+    "dancer": "node tools/blender.mjs tools/export_dancer.py"
   },
   "dependencies": {
     "three": "^0.187.0",

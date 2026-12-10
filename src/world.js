@@ -20,6 +20,9 @@ const LIGHT = {   // per fixture kind: candela (lumens / 4 pi), where under the 
   dome: { cd: 1800 / 12.57, drop: 0.1, reach: 14 },
   strip: { cd: 4600 / 12.57, drop: 0.1, reach: 18 },
   troffer: { cd: 3200 / 12.57, drop: 0.05, reach: 14 },
+  // the ambulance bay's PAR washes (colour and level: rave.js); the light 1.2 m under the can (just under it, the can's
+  // shadow on the roof was a black disc 2 m across); 2000 cd (at 400 the bay read as a void round the beams)
+  rave: { cd: 2000, drop: 1.2, reach: 18 },
 };
 const POOL_SIZE = 8;        // real lights at once: the nearest lit fixtures you can see get them (shadowed, static shadows;
                             // a phone: fewer, smaller shadow maps, see loadWorld's options)
@@ -35,7 +38,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 // own, <name>_L1 for the one above it: SM_Walls_L1__2_3); trim, details, pipes aren't. SM_Shafts: the stairwells' walls,
 // landings and ceilings, all storeys' (an older level.glb has them in SM_Walls, SM_Basement, SM_Ceiling)
 const SOLID = new Set(['SM_Walls', 'SM_Floor', 'SM_Ceiling', 'SM_Stairs', 'SM_Basement', 'SM_PoolWing', 'SM_Rails',
-  'SM_Shafts']);
+  'SM_Shafts', 'SM_Bay', 'SM_BayGear']);
 const solidMesh = (base) => SOLID.has(base.replace(/_L\d+$/, ''));
 // the storeys' own static meshes (layout.storeys; see showStoreys): the basement's, Level 0's (the ground); every
 // <name>_L<n> is the storey n over the ground's; the stairwells' (SM_Shafts, SM_Stairs, SM_Rails) and anything else are
@@ -129,6 +132,7 @@ export async function loadWorld(scene, onProgress,
   const solid = [];
   const tiles = new Set();
   let shafts = false;
+  const bayTiles = [];            // the ambulance bay's (SM_Bay, SM_BayGear, SM_BayDetails): drawn only near it
   level.scene.traverse((o) => {
     if (!o.isMesh) return;
     o.material = materialFor(o.material.name);
@@ -140,9 +144,31 @@ export async function loadWorld(scene, onProgress,
     if (base === 'SM_Shafts') shafts = true;
     if (!tiles.has(n)) {
       tiles.add(n);
-      own(n, meshStorey(base));
+      if (base.startsWith('SM_Bay')) bayTiles.push(n);
+      else own(n, meshStorey(base));
     }
   });
+  // the ambulance bay (layout.bay; rave_bay.py, rave.js): the ambulances' boxes are solid (their models come later)
+  const BAY = layout.bay || null;
+  for (const [x0, x1, y0, y1, z0, z1] of BAY?.blocks_cm || []) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry((x1 - x0) / 100, (z1 - z0) / 100, (y1 - y0) / 100));
+    b.position.set((x0 + x1) / 200, (z0 + z1) / 200, (y0 + y1) / 200);
+    b.updateMatrixWorld(true);
+    solid.push(b);
+  }
+  // the dancer (user 2026-12-10; dancer.js): on the dance floor, past its middle and off its centre line (the way from
+  // the doorway to the stage stays clear), facing the doorway; a box the size of their body solid (the dance sways their
+  // hips up to ~0.8 m about it)
+  const dancer = BAY?.crowd_cm && BAY.door ? (() => {
+    const [x0, x1, y0, y1] = BAY.crowd_cm;
+    const at = u2t([x0 + 0.6 * (x1 - x0), y0 + 0.65 * (y1 - y0), 0]);
+    const to = u2t(BAY.door.at_cm).sub(at);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.7, 0.6));
+    body.position.copy(at).setY(at.y + 0.85);
+    body.updateMatrixWorld(true);
+    solid.push(body);
+    return { at, yaw: Math.atan2(to.x, to.z) };
+  })() : null;
   // storeys hidden only when the stairwells are their own meshes (else their walls, in the storeys' meshes, would
   // vanish from a hallway that looks into one from further off)
   const cull = storeys.length > 1 && wells.length > 0 && shafts;
@@ -216,6 +242,16 @@ export async function loadWorld(scene, onProgress,
       lit.push({ ...L, kind, pos, storey: storeyOf(u2t(L.at)) });
     }
   }
+  // the bay's PAR washes: lit fixtures whose colour and level rave.js sets every frame
+  const bayWashes = (BAY?.washes || []).map((w) => {
+    const pos = u2t(w.at_cm).add(new THREE.Vector3(0, -LIGHT.rave.drop, 0));
+    return { at: w.at_cm, state: 'on', phase: 0, kind: 'rave', pos, storey: -1, rave: true,   // (6 m up: the bay's, not Level 1's)
+      color: new THREE.Color(1, 1, 1), level: 0 };
+  });
+  // and a key light on the DJ from the front truss's middle (its level and colour: main.js)
+  const djSpot = BAY?.dj_cm ? { at: [6590, 0, 540], state: 'on', phase: 0, kind: 'rave', pos: u2t([6590, 0, 540]),
+    storey: -1, rave: true, color: new THREE.Color(1, 0.86, 0.74), level: 0 } : null;
+  lit.push(...bayWashes, ...(djSpot ? [djSpot] : []));
   // the floor under each (10 cm up): seeing it counts as seeing the light
   const bvh = collider.geometry.boundsTree;
   for (const L of lit) {
@@ -319,7 +355,10 @@ export async function loadWorld(scene, onProgress,
   // (the exit doors swing for the pager too: `exit`, pager.js's pushDoors)
   const exitDoors = layout.exit_doors.map((d) => swinging(d, ['SM_ExitLeaf', 'SM_ExitHandle'])).filter(Boolean);
   for (const d of exitDoors) d.exit = true;
-  const doors = [...exitDoors, breakDoor].filter(Boolean);
+  // the ambulance bay's double doors: two leaves meeting in the middle, the player's to push (not the pager's: it waits
+  // outside, see main.js)
+  const bayDoors = (BAY?.leaves || []).map((d) => swinging(d, ['SM_BayLeaf', 'SM_BayHandle'])).filter(Boolean);
+  const doors = [...exitDoors, ...bayDoors, breakDoor].filter(Boolean);
   // their leaves hide what's behind them (they aren't in the collider); not through the glass
   const allLeaves = [];
   for (const d of doors) d.g.traverse((o) => { if (o.isMesh && !o.material.transparent) allLeaves.push(o); });
@@ -445,6 +484,7 @@ export async function loadWorld(scene, onProgress,
   // (every door's middle at the floor, its half width: the stretchers keep clear of them)
   const doorMids = [...roomDoors.map((d) => [d, false]), ...layout.exit_doors.map((d) => [d, true])].map(([d, exit]) =>
     Object.assign(u2t(d.hinge_cm).addScaledVector(axis(d.x_axis), d.width_cm / 200), { half: d.width_cm / 200, exit }));
+  if (BAY) doorMids.push(Object.assign(u2t(BAY.door.at_cm), { half: BAY.door.width_cm / 200, exit: false }));
   const lowBoxes = (layout.low_cm || []).map(([x0, x1, y0, y1, z]) => ({ x0: x0 / 100, x1: x1 / 100, z0: y0 / 100,
     z1: y1 / 100, y: z / 100 }));
   const wingBox = layout.wing_cm && { x0: layout.wing_cm[0] / 100, x1: layout.wing_cm[1] / 100,
@@ -492,6 +532,17 @@ export async function loadWorld(scene, onProgress,
     return fresh;
   };
 
+  // the ambulance bay's boxes (three.js: x, z in plan): inside it (past its doorway's middle), near it (drawn)
+  const planBox = ([x0, x1, y0, y1]) => ({ x0: x0 / 100, x1: x1 / 100, z0: y0 / 100, z1: y1 / 100 });
+  const inPlan = (b, p) => p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1;
+  const bayBox = BAY && {
+    in: planBox([BAY.door.at_cm[0] + 15, ...BAY.box_cm.slice(1, 4)]),
+    near: (p) => inPlan(bayBox.drawn, p),
+    drawn: planBox(BAY.near_cm),
+  };
+  let bayNear = !BAY;
+  for (const n of bayTiles) n.visible = false;
+
   const w = layout.wing_cm || [600, 4440, -3240, -780];
   const world = {
     scene, collider, runCollider, doors, locked, pools, start,
@@ -510,6 +561,16 @@ export async function loadWorld(scene, onProgress,
     breakNumber: null,      // its number (H-427, B-316)
     doorFaces: locked,      // every door's face that doesn't open by itself, the break room's too (doorcheck.js)
     breakLocked: () => !!breakDoor?.locked,
+    // the ambulance bay's rave (layout.bay; null in an older layout): its layout, the washes rave.js lights, whether
+    // it's drawn now, whether p (the player's feet) is in it, where the pager waits meanwhile
+    bay: BAY && {
+      layout: BAY, washes: bayWashes, doors: bayDoors, djSpot,
+      dancer,               // { at, yaw }: the dancer's spot (dancer.js)
+      near: () => bayNear,
+      inside: (p) => inPlan(bayBox.in, p) && p.y > -0.5 && p.y < BAY.box_cm[5] / 100,
+      wait: u2t(BAY.wait_cm),
+    },
+    loader: new GLTFLoader().setDRACOLoader(draco),   // for what's loaded after the start (the ambulances)
   };
 
   // can the eye see this point? the set, this run's walls, then the doors' leaves
@@ -530,7 +591,7 @@ export async function loadWorld(scene, onProgress,
   // the lit fixtures by distance, a fixture out of sight pushed far down the list
   const rank = (eye) => {
     const has = new Set(pool.map((l) => l.userData.fixture));
-    return lit.map((L) => {
+    return lit.filter((L) => !L.rave || bayNear).map((L) => {
       let s = L.pos.distanceTo(eye);
       if (!L.seen) s += Math.abs(L.floor.y - (eye.y - 1.7)) > 2.5 ? 2 * HIDDEN : HIDDEN;
       if (L.storey >= 0 && !shown[L.storey]) s += 2 * HIDDEN;     // on a storey not drawn: after every one that is
@@ -645,6 +706,14 @@ export async function loadWorld(scene, onProgress,
     // single-sided face's shadow from its back), so a storey shown again re-renders them all, once (as a respawn does:
     // walking to within NEAR_WELL of a stairwell, or through one to another storey)
     if (showStoreys(eye)) for (const l of pool) if (l.userData.fixture) l.shadow.needsUpdate = true;
+    // the ambulance bay: drawn while the eye's on the ground storey near it (in it, or in the hallways by its doors);
+    // shown again, the lights re-render their shadows (one in the hallway outside drew its map without the bay's walls)
+    const near = !!BAY && bayBox.near(eye) && (ground < 0 || storeyAt(eye.y) === ground);
+    if (near !== bayNear) {
+      bayNear = near;
+      for (const n of bayTiles) n.visible = near;
+      if (near) for (const l of pool) if (l.userData.fixture) l.shadow.needsUpdate = true;
+    }
     // which fixtures the eye can see: a few a frame, all at once after a jump (the start, a respawn)
     const jumped = eye.distanceToSquared(last) > 4;
     last.copy(eye);
@@ -676,7 +745,8 @@ export async function loadWorld(scene, onProgress,
     }
     for (const l of pool) {
       const L = l.userData.fixture;
-      l.intensity = L ? LIGHT[L.kind].cd * (L.state === 'flicker' ? flicker(t, L.phase) : 1) : 0;
+      l.intensity = L ? LIGHT[L.kind].cd * (L.rave ? L.level : L.state === 'flicker' ? flicker(t, L.phase) : 1) : 0;
+      l.color.copy(L?.rave ? L.color : COLOR);
     }
     for (const f of flickering) f.mat.emissiveIntensity = GLOW[f.kind] * flicker(t, f.L.phase);
     props.update(eye, shown, shownAt);

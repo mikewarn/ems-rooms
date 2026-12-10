@@ -35,11 +35,13 @@ OUT = os.path.join(WEB, "public", "assets")
 STATIC = ["SM_Walls", "SM_Floor", "SM_Ceiling", "SM_Trim", "SM_Details", "SM_Stairs", "SM_Rails", "SM_Basement",
           "SM_Details_B", "SM_Pipes", "SM_PoolWing", "SM_Shafts",
           # Level 1, the psych ward (user 2026-12-09)
-          "SM_Walls_L1", "SM_Floor_L1", "SM_Ceiling_L1", "SM_Trim_L1", "SM_Details_L1"]
+          "SM_Walls_L1", "SM_Floor_L1", "SM_Ceiling_L1", "SM_Trim_L1", "SM_Details_L1",
+          # the ambulance bay's rave (user 2026-12-10; rave_bay.py)
+          "SM_Bay", "SM_BayGear", "SM_BayDetails"]
 FIXTURES = ["SM_Dome", "SM_Strip", "SM_Troffer", "SM_ExitLeaf", "SM_ExitHandle", "SM_RoomLeaf", "SM_RoomHandle",
             "SM_PatientLeaf", "SM_UtilityLeaf", "SM_UtilityRoomLeaf", "SM_WardLeaf", "SM_WardRoomLeaf",
             "SM_WardRoomHandle", "SM_BreakShell", "SM_BreakRoom", "SM_BreakDetails", "SM_BreakSign", "SM_BreakSignB",
-            "SM_Water"]
+            "SM_Water", "SM_BayLeaf", "SM_BayHandle"]
 CHUNK = 24.0          # m: the static meshes' tiles
 # texture -> web size (colour maps as JPEG, normal maps as PNG)
 TEXTURES = {"T_Paint_C": 1024, "T_Paint_N": 1024, "T_FloorTile_C": 2048, "T_FloorTile_N": 1024,

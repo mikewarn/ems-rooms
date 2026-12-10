@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rave harness</title>
+  <!-- The ambulance bay's rave (src/rave.js) on its own: see rave_harness.js. Not part of the game. -->
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; }
+    #hud { position: fixed; left: 8px; top: 8px; font: 12px/1.35 Menlo, monospace; color: #cfd; white-space: pre;
+      pointer-events: none; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+    #start { position: fixed; right: 10px; top: 10px; font: 13px sans-serif; padding: 6px 10px; }
+    body.clean #hud, body.clean #start { display: none; }
+  </style>
+</head>
+<body>
+  <div id="hud"></div>
+  <button id="start">Click to start audio</button>
+  <script type="module" src="./rave_harness.js"></script>
+</body>
+</html>

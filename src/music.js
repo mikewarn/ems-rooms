@@ -56,10 +56,11 @@ export class Music {
     return this.on;
   }
 
-  // each frame the game runs: duck 0 (full) .. 1 (as low as it goes)
-  update(duck) {
+  // each frame the game runs: duck 0 (full) .. 1 (as low as it goes); quiet 0 .. 1 takes it all the way down (the
+  // ambulance bay's song playing over it)
+  update(duck, quiet = 0) {
     const ctx = this.ctx;
-    const target = this.on ? LEVEL * (1 - 0.7 * Math.min(1, Math.max(0, duck))) : 0;
+    const target = this.on ? LEVEL * (1 - 0.7 * Math.min(1, Math.max(0, duck))) * (1 - Math.min(1, quiet)) : 0;
     this.out.gain.setTargetAtTime(target, ctx.currentTime, this.on ? 0.4 : 0.15);
     // the next track over the fade out of this one
     const d = this.decks[this.cur];

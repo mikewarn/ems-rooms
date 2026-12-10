@@ -5,7 +5,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh';
-import { loadWorld } from './world.js';
+import { loadWorld, u2t } from './world.js';
+import { materialFor } from './materials.js';
 import { Player, updateDoors } from './player.js';
 import { Sound } from './audio.js';
 import { TouchControls } from './touch.js';
@@ -14,6 +15,8 @@ import { Refusals } from './refusals.js';
 import { Effects } from './effects.js';
 import { MenuShot } from './menushot.js';
 import { Gyro } from './gyro.js';
+import { DJ } from './dj.js';
+import { Dancer } from './dancer.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -89,6 +92,58 @@ const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Mat
   { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest, lockBreakDoor: true,
     anisotropy: renderer.capabilities.getMaxAnisotropy() });
 const player = new Player(camera, world, renderer.domElement);
+// the ambulance bay's rave (user 2026-12-10; rave.js): its lights run all the time (seen through the doors' windows),
+// its song fades in once you're inside; the ambulances load after the start. Never allowed to stop the game loading
+const rave = world.bay ? await import('./rave.js').then((m) => new m.Rave({ scene, bay: world.bay.layout, u2t,
+  materialFor, gltf: world.loader, touch: TOUCH, washes: world.bay.washes })).catch((e) => {
+  console.warn('rave:', e);
+  return null;
+}) : null;
+let raveAudio = false;
+let inBay = false;
+let bayFor = 0;               // s the player's been in the bay this time
+const BAY_WAIT = 30;          // s the pager waits outside it before it gives up and wanders back toward the start
+const pagerHome = world.start.pos.clone().setY(0);
+// the DJ (dj.js: the user's character, behind the booth, dancing to the song's beat; loads after the start)
+const dj = world.bay?.layout.dj_cm ? new DJ({ scene, gltf: world.loader, at: u2t(world.bay.layout.dj_cm),
+  yaw: -Math.PI / 2 }) : null;
+// the dancer (dancer.js: the user's character on the dance floor, dancing Tripo's dances locked to the song's beat;
+// loads after the start)
+const dancer = world.bay?.dancer ? new Dancer({ scene, gltf: world.loader, ...world.bay.dancer }) : null;
+// the bay's song's "now playing" card (#np): its artist, title, cover and (if it has one) a link, from its beat map;
+// big for BIG_FOR s as it fades in, then small while it plays; its link clickable on the pause screen (a computer: the
+// mouse is locked while playing), on a phone a tap any time (the game pauses as the page goes to the background)
+const np = document.getElementById('np');
+const NP_BIG_FOR = 8;
+let npSince = -1;
+if (world.bay) {
+  fetch(import.meta.env.BASE_URL + 'assets/audio/rave/work_it.json').then((r) => r.json()).then((m) => {
+    np.querySelector('b').textContent = m.title || '';
+    np.querySelector('span').textContent = m.artist || '';
+    const img = np.querySelector('img');
+    if (m.cover) img.src = import.meta.env.BASE_URL + 'assets/audio/rave/' + m.cover;
+    else img.remove();
+    if (m.link) {
+      np.href = m.link;
+      np.classList.add('link');
+      np.title = `${m.title} by ${m.artist}`;
+    }
+  }).catch((e) => console.warn('now playing:', e));
+}
+const nowPlaying = (level, active, frame) => {
+  const on = level > 0.05;
+  if (on && npSince < 0) npSince = 0;
+  if (!on) npSince = -1;
+  else npSince += frame;
+  np.classList.toggle('on', on);
+  np.classList.toggle('big', on && npSince < NP_BIG_FOR);
+  np.classList.toggle('live', on && (!active || TOUCH) && np.classList.contains('link'));
+};
+// the beat without rave.js (128 bpm from the game's clock)
+const beatAt = (t) => {
+  const b = t * 128 / 60;
+  return { beat: Math.floor(b), phase: b % 1, bar: Math.floor(b / 4), barPhase: (b / 4) % 1, loud: 0.7, kick: 0.8 };
+};
 const sound = new Sound();
 let soundReady = null;
 // a sound effect, only once the sound's started, and never allowed to stop the game if it fails (a throw inside the
@@ -194,6 +249,10 @@ overlay.addEventListener('click', async () => {
   } else renderer.domElement.requestPointerLock();
   soundReady ||= sound.init();
   sound.ctx.resume();       // inside the tap: iOS only starts Web Audio from a user gesture
+  if (rave && !raveAudio) {   // (its song's <audio> unlocked in this tap too: it starts later, as you walk in)
+    raveAudio = true;
+    try { rave.initAudio(sound.ctx, sound.master); } catch (e) { console.warn('rave audio:', e); }
+  }
   await soundReady;
   if (!TOUCH || playing) sound.ctx.resume();
 });
@@ -400,9 +459,12 @@ renderer.setAnimationLoop((now) => {
     if (active && !dying && !leaving) {
       player.update(dt);                    // (after the win too: you walk round the room)
       if (!won) {
-        world.pager.chase(dt, player.pos);  // it hunts you (pager.js)
+        // it hunts you (pager.js); not into the ambulance bay: there it waits in the hallway outside its doors
+        inBay = !!world.bay?.inside(player.pos);
+        bayFor = inBay ? bayFor + dt : 0;
+        world.pager.chase(dt, !inBay ? player.pos : bayFor < BAY_WAIT ? world.bay.wait : pagerHome);
         if (doorCheck) doorCheck.update(dt, player);
-        if (world.pager.touches(player.pos)) die();
+        if (!inBay && world.pager.touches(player.pos)) die();
         else if (world.inBreakRoom(player.pos)) win();
       } else if (world.leftBreakRoom(player.pos)) leaveRoom();
     }
@@ -420,6 +482,25 @@ renderer.setAnimationLoop((now) => {
   grade.uniforms.dead.value = dying ? Math.min(1, (now - diedAt) / 800) : 0;
   if (title) menuShot.frame(t);            // (before the lights are handed out from where it looks)
   world.update(t, frame, camera.position);
+  if (rave) {
+    try {
+      // (paused in there, it stays "inside": the song stops with the sound and the card stays up, its link clickable)
+      rave.update(frame, t, { eye: camera.position, inside: inBay && diedAt < 0, near: world.bay.near() });
+    } catch (e) { console.error(e); }
+    sound.quiet = rave.level;
+    nowPlaying(rave.level, active, frame);
+  }
+  if (dj && world.bay) {
+    try {
+      dj.update(frame, rave ? rave.beat() : beatAt(t), world.bay.near());
+    } catch (e) { console.error(e); }
+    if (world.bay.djSpot) world.bay.djSpot.level = 0.22;     // (his key light, warm, steady: 440 cd from the front truss)
+  }
+  if (dancer && world.bay) {
+    try {
+      dancer.update(frame, rave ? rave.beat() : beatAt(t), world.bay.near());
+    } catch (e) { console.error(e); }
+  }
   if (title) menuShot.pose(t);             // (after the pager's posed where it really is)
   const w = world.pools.find((q) => camera.position.x > q.x0 && camera.position.x < q.x1 &&
     camera.position.z > q.z0 && camera.position.z < q.z1 && camera.position.y < q.water);
@@ -447,4 +528,4 @@ function adapt(dt) {
   }
 }
 
-window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win, gyro };   // for debugging from the console
+window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win, gyro, rave, dj, dancer };   // for debugging from the console

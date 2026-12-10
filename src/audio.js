@@ -394,7 +394,7 @@ export class Sound {
     // death card
     const tones = pg.gone ? 0 : (Math.sin(k * Math.PI / 2) * farCurve(d) + Math.cos(k * Math.PI / 2)) *
       (this.occlGain.gain.value > 0.5 ? 1 : 0.15);
-    this.music?.update(ctx.currentTime < this.musicDuck ? 1 : tones / 0.85);
+    this.music?.update(ctx.currentTime < this.musicDuck ? 1 : tones / 0.85, this.quiet || 0);
     if (d < RANGE) {
       const dir = c.clone().sub(p);
       const ray = new THREE.Raycaster(p, dir.normalize(), 0, d - 0.9);

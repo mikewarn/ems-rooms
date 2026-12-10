@@ -55,6 +55,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meshkit import MB, fit_text, flat_uv, metre_uv, text_extent, text_raw   # noqa: E402
 import break_room                                  # noqa: E402
+import rave_bay                                    # noqa: E402
 
 WEB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(WEB, "build", "level")
@@ -156,6 +157,7 @@ LOW = []
 # layout.json's part_texts
 TEXTS = []
 PART_TEXTS = {}
+BAY = {}                          # layout.json's bay (rave_bay.py's, from build())
 
 
 def holed_slab(mb, x0, x1, y0, y1, z0, z1, hole, mat):
@@ -1114,7 +1116,12 @@ def build():
         return doors_on_
 
     room_doors = []
-    doors_on = plan_doors(runs, door_runs, "patient", 0.0, g, random.Random(SEED + 21), (board_run, board_span))
+    # the ambulance bay's double doors (rave_bay.py, user 2026-12-10: the rave, outside Level 0's east outer wall, at
+    # the end of the hallway that runs east at y = 0): no room's door in their way
+    bay_run = next(r for r in runs if r[0] == "x" and abs(r[1] - rave_bay.WALL_X) < 1e-3 and r[4] == -1 and
+                   r[2] < rave_bay.DOOR[0] and rave_bay.DOOR[1] < r[3])
+    doors_on = plan_doors(runs, door_runs, "patient", 0.0, g, random.Random(SEED + 21), (board_run, board_span),
+                          reserve=[(bay_run, rave_bay.DOOR[0] - 0.6, rave_bay.DOOR[1] + 0.6)])
 
     # the basement's utility doors (planned here too: the break room can be behind one, user 2026-12-08): along every
     # long run, every 6-11 m, one in the middle of a dead end; a label each (B_ROOMS, in a shuffled turn). A candidate
@@ -1162,6 +1169,7 @@ def build():
         openings.setdefault(id(sd["run"]), []).append(sd["open"] + (DOOR_H + 0.005,))
     for sd in l1_doors:
         openings.setdefault(id(sd["run"]), []).append(sd["open"] + (STAIR_DOOR_H,))
+    openings.setdefault(id(bay_run), []).append(rave_bay.DOOR + (DOOR_H + 0.005,))     # the bay's double doors
     for dd in room_doors:                       # (the basement's too, keyed by their runs: SM_Basement's walls)
         if dd["candidate"]:
             openings.setdefault(id(dd["run"]), []).append(
@@ -1621,7 +1629,18 @@ def build():
         d0, d1 = door_runs[id(run)]["d0"], door_runs[id(run)]["d1"]
         spans.append((d0 - 0.08, d1 + 0.08))
         door(run, d0, d1, "ExitDoor", exit_=True)
-        cx_ = (d0 + d1) / 2                 # the lit sign over it
+        # the lit sign over it, slid along the wall (0.25 m at most) to clear a soffit (user 2026-12-10: at A's end
+        # the corner soffit, down to 2.30, ran through the sign's end and hid its arrow)
+        def under_soffit(c):
+            p0, p1 = at_t(run, c - 0.31, 0.0, 0.0), at_t(run, c + 0.31, 0.06, 0.0)
+            x0, x1 = sorted((p0[0], p1[0]))
+            y0, y1 = sorted((p0[1], p1[1]))
+            return any(sf[0] < x1 and x0 < sf[1] and sf[2] < y1 and y0 < sf[3] and sf[4] < 2.44 for sf in soffits)
+        mid_ = (d0 + d1) / 2
+        cx_ = min((mid_ + s * k * 0.01 for k in range(26) for s in (1, -1)),
+                  key=lambda c: (under_soffit(c), abs(c - mid_)))
+        if under_soffit(cx_):
+            print(f"  warning: exit sign at {at_t(run, mid_, 0.0, 2.33)} runs into a soffit")
         bbox(run, cx_ - 0.3, cx_ + 0.3, 0.0, 0.045, 2.22, 2.44, 0.008, "SignGreen")
         text_raw(flat, "EMERGENCY\nEXIT", 0.06, at_t(run, cx_ + 0.07 * (1 if fwd else -1), 0.045, 2.33), facing(run),
                  "SignText")
@@ -1685,7 +1704,7 @@ def build():
             text_raw(flat, "FIRE", 0.022, at_t(run, pt + 0.065, 0.05, 1.36), facing(run), "SignTextFlat")
             spans.append((pt - 0.02, pt + 0.15))
 
-    def hall_fittings(runs_, z0, doors_on_, special, rng_, psych=False, board=None, reserve=(), signs=None):
+    def hall_fittings(runs_, z0, doors_on_, special, rng_, psych=False, board=None, reserve=(), signs=None, extra=None):
         """a storey's wall fittings, run by run: its rooms' doors (their frames, plaques, outlets; Level 0's sanitisers)
         or a special run's own (special[id(run)](run, spans)); on Level 0 prints and sconces; Level 1's flat signs (in
         the reserved spans by its doorways, and dealt out along its longer walls: signs); crash rails (not on Level 1:
@@ -1717,6 +1736,8 @@ def build():
                         if a + 0.2 < sp < b - 0.3:
                             put("Sanitizer", run, sp + 0.06, z0)
                             spans.append((sp, sp + 0.12))
+            if extra and id(run) in extra:          # something more on this wall (the bay's doors)
+                extra[id(run)](run, spans)
             if not psych:
                 if L >= 6.0 and rng_.random() < 0.45:  # a print, where nothing else is (nor the directory board)
                     pc = a + L * rng_.uniform(0.3, 0.7)
@@ -1807,8 +1828,17 @@ def build():
         t = max(lo + w / 2, min(s0 + 1.2, hi - w / 2))
         spans.append(flat_sign(run, t, z0, text, plate, ink, w, 0.26, size=0.055))
 
+    def bay_door_fittings(run, spans):
+        """the ambulance bay's double doors on the hallway side (rave_bay.py): their frame (the leaves swing: the game
+        hangs SM_BayLeaf twice), a red sign over them"""
+        d0, d1 = rave_bay.DOOR
+        door(run, d0, d1, "BayDoor", exit_=True)
+        spans.append((d0 - 0.08, d1 + 0.08))
+        spans.append(flat_sign(run, (d0 + d1) / 2, 0.0, "AMBULANCE BAY", "SignRed", "SignTextFlat", 1.4, 0.2, zc=2.47,
+                               size=0.09))
+
     hall_fittings(runs, 0.0, doors_on, {id(sd["run"]): exit_door_fittings for sd in stair_doors}, rngd,
-                  board=(board_run, board_span))
+                  board=(board_run, board_span), extra={id(bay_run): bay_door_fittings})
 
     def b_door(run, dd):
         """a basement door (user, 2026-12-08: a different design from upstairs): its frame (UtilityFrame; the leaf is
@@ -2283,6 +2313,11 @@ def build():
     obs.append(trim.smooth_build("SM_BreakSignB"))
     # its contents (break_room.py: the kitchenette, the snack machine, the table, the couch...)
     obs += break_room.build(BR_ROOM, BR_DOOR, H)
+    # the ambulance bay's rave (rave_bay.py): its shell, stage and gear, its doors' leaf
+    bay_meshes, bay_layout = rave_bay.build(TEXTS, DOOR_H)
+    obs += bay_meshes
+    BAY.clear()
+    BAY.update(bay_layout)
 
     # ---- the stairwells' flights (user 2026-12-09: one down, one up): lane D's landing at Level 0 (through the exit
     # door's opening), 20 tiled treads and risers down along +x with dark metal nosings; Level 0's landing on over the
@@ -2779,6 +2814,8 @@ def main():
         # inside
         "break_room": {"leaf_inset_cm": 2.25, "domes_cm": [cm(x, y, H) for x, y in BR_DOMES],
                        "inside_cm": cm(*BR_ROOM), "ceiling_cm": H * 100},
+        # the ambulance bay's rave (rave_bay.py, src/rave.js)
+        "bay": BAY,
         # every door that doesn't open: the middle of it at its floor on the wall's face, facing out, width, kind,
         # its room_doors id
         "locked_doors": [dict({"at_cm": cm(*at), "normal": [float(v) for v in nn], "width_cm": round(w * 100, 1),

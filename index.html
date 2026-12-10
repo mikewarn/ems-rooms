@@ -172,6 +172,30 @@
     #toast { display: none; position: fixed; left: 0; right: 0; top: 24%; z-index: 2; pointer-events: none;
       text-align: center; color: #efe3bd; font-size: 15px; letter-spacing: 0.3em; text-shadow: 0 0 6px #000, 0 0 2px #000; }
     #toast.on { display: block; }
+    /* the ambulance bay's song: "now playing" (user 2026-12-10: "put the title of the song playing on the screen
+       somewhere ... to try and get traffic to smaller artists"); big as it starts, then small while you're in there;
+       with a link, clickable from the pause screen */
+    #np { position: fixed; z-index: 4; left: 14px; top: calc(14px + env(safe-area-inset-top)); display: flex;
+      align-items: center; gap: 11px; padding: 8px 14px 8px 8px; border-radius: 6px; color: var(--white);
+      text-decoration: none; background: rgba(8, 12, 26, 0.74); border: 1px solid rgba(169, 179, 203, 0.22);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5); opacity: 0; transform: translateY(-10px); pointer-events: none;
+      transition: opacity 0.6s, transform 0.6s; text-align: left; line-height: 1.15;
+      font-family: "Avenir Next Condensed", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", "Helvetica Neue",
+        Arial, sans-serif; }
+    #np.on { opacity: 1; transform: none; }
+    #np.live { pointer-events: auto; cursor: pointer; }
+    #np img { width: 64px; height: 64px; border-radius: 3px; transition: width 0.6s, height 0.6s; }
+    #np small { display: block; font-size: 10px; letter-spacing: 0.2em; color: var(--red-hi); margin-bottom: 2px; }
+    #np b { display: block; font-size: 19px; letter-spacing: 0.03em; }
+    #np span { display: block; font-size: 14px; color: var(--mist); }
+    #np em { display: none; font-style: normal; font-size: 11px; letter-spacing: 0.16em; color: var(--red-hi);
+      margin-top: 4px; }
+    #np.link em { display: block; }
+    #np:not(.big) img { width: 38px; height: 38px; }
+    #np:not(.big) small, #np:not(.big):not(.live) em { display: none; }
+    #np:not(.big) b { font-size: 15px; }
+    #np:not(.big) span { font-size: 12px; }
+    body.touch #np { top: calc(64px + env(safe-area-inset-top)); }
     #toast span { display: block; margin: 6px auto 0; max-width: 34em; font-size: 12px; letter-spacing: 0.12em; opacity: 0.8; }
 
     /* you won (main.js): the break room reached, the pager blown up. Over the view but not in the way (user
@@ -263,6 +287,8 @@
   <div id="black"></div>
   <div id="hold"></div>
   <div id="toast"></div>
+  <a id="np" target="_blank" rel="noopener"><img alt=""><div><small>NOW PLAYING</small><b></b><span></span>
+    <em>LISTEN &#x2197;</em></div></a>
   <div id="won"><div>
     <h2>YOU WON</h2>
     <p>You made it to the EMS break room.<br>The pager won't be paging anyone tonight.</p>

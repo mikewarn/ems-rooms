@@ -50,6 +50,18 @@ const PLAIN = {
   ChairBlue: [[0.03, 0.1, 0.32], 0.45, 0], Couch: [[0.17, 0.12, 0.08], 0.95, 0], Cork: [[0.48, 0.29, 0.13], 0.9, 0],
   Paper: [[0.82, 0.82, 0.77], 0.9, 0], StarBlue: [[0.0, 0.1, 0.5], 0.4, 0], BagRed: [[0.5, 0.02, 0.02], 0.65, 0],
   Reflector: [[0.8, 0.8, 0.8], 0.3, 0.4],
+  // the ambulance bay's rave (user 2026-12-10; tools/rave_bay.py): the garage's steel, its roll-up doors, the floor's
+  // paint, the stage, the truss, the speakers and the DJ's decks, the bay's double doors
+  Steel: [[0.05, 0.05, 0.055], 0.45, 0.5], RollUp: [[0.42, 0.43, 0.44], 0.35, 0.6], Bollard: [[0.8, 0.52, 0.02], 0.4, 0],
+  BayLine: [[0.75, 0.5, 0.02], 0.6, 0], BayLineWhite: [[0.8, 0.8, 0.78], 0.6, 0], BayStencil: [[0.75, 0.5, 0.02], 0.6, 0],
+  StageBlack: [[0.012, 0.012, 0.013], 0.8, 0], Truss: [[0.7, 0.72, 0.74], 0.3, 0.7],
+  SpeakerBox: [[0.01, 0.01, 0.011], 0.85, 0], SpeakerGrille: [[0.03, 0.03, 0.032], 0.9, 0.2],
+  Gear: [[0.02, 0.02, 0.022], 0.4, 0.2], ToolRed: [[0.45, 0.02, 0.015], 0.3, 0.2], BayDoor: [[0.24, 0.035, 0.03], 0.4, 0],
+  // what src/rave.js lights to the music (its emissive colour and intensity, every frame): the apron's LED strip and
+  // the booth's edge, the strobes, the jog wheels, the PAR cans' lenses, the lasers' apertures. Dark until it does
+  RaveStrip: [[0.01, 0.01, 0.01], 0.4, 0, [0, 0, 0], 0], RaveStrobe: [[0.05, 0.05, 0.05], 0.3, 0, [0, 0, 0], 0],
+  RaveCDJ: [[0.01, 0.01, 0.01], 0.4, 0, [0, 0, 0], 0], RaveWash: [[0.02, 0.02, 0.02], 0.3, 0, [0, 0, 0], 0],
+  RaveLens: [[0.01, 0.01, 0.01], 0.2, 0, [0, 0, 0], 0],
 };
 // how bright a lit fixture's diffuser glows (three.js emissive intensity, before the exposure)
 export const GLOW = { dome: 6, strip: 14, troffer: 8 };
@@ -101,6 +113,11 @@ function build(slot) {
     ConcreteFloor: () => concrete([0.78, 0.76, 0.72], 0.75),
     ConcreteWall: () => concrete([0.85, 0.84, 0.8], 0.85),
     ConcreteCeiling: () => concrete([0.55, 0.55, 0.53], 0.9),
+    // the ambulance bay: a darker, sealed concrete floor, a dark roof, block walls painted two-tone with a safety
+    // yellow stripe
+    BayFloor: () => Object.assign(concrete([0.42, 0.42, 0.42], 0.42), { normalScale: new THREE.Vector2(0.25, 0.25) }),
+    BayCeiling: () => concrete([0.16, 0.16, 0.17], 0.9),
+    BayBlock: () => twoTone(BAY_BLOCK),
     Water: () => new THREE.MeshPhysicalMaterial({ color: lin([0.01, 0.05, 0.06]), roughness: 0.03, metalness: 0,
       transparent: true, opacity: 0.72, normalMap: tex('T_Water_N.png', { repeat: 0.5 }),
       normalScale: new THREE.Vector2(0.4, 0.4), depthWrite: false }),
@@ -156,6 +173,9 @@ function twoTone({ map, normalMap, normalScale, roughness, top, stripe, below, b
 // pale cream-grey above (the texture is near white)
 const BLOCK = { map: 'T_Block_C.jpg', normalMap: 'T_Block_N.png', normalScale: [1, -1], roughness: 0.62,
   top: -3.6 + 1.2, stripe: 0.05, below: [0.27, 0.35, 0.29], band: [0.1, 0.15, 0.11], above: [0.95, 0.92, 0.8] };
+// the ambulance bay's block walls (its floor at 0): charcoal to 1.2 m, a safety-yellow stripe, light grey above
+const BAY_BLOCK = { map: 'T_Block_C.jpg', normalMap: 'T_Block_N.png', normalScale: [1, -1], roughness: 0.62,
+  top: 1.2, stripe: 0.12, below: [0.16, 0.17, 0.18], band: [0.95, 0.62, 0.04], above: [0.55, 0.56, 0.56] };
 // upstairs, the psych ward's walls (user, 2026-12-09): Paint's plaster and roller stipple, two-tone like the
 // basement's: a muted sea-green dado to 1.2 m over its floor (y 3.6), a thin darker green stripe, dull cream above.
 // Paint's texture is a warm cream (linear ~0.71, 0.60, 0.57; luminance 0.62): these multipliers make the cream ~0.60
