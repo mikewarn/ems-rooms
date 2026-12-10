@@ -13,6 +13,7 @@ import { DoorCheck } from './doorcheck.js';
 import { Refusals } from './refusals.js';
 import { Effects } from './effects.js';
 import { MenuShot } from './menushot.js';
+import { Gyro } from './gyro.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -130,8 +131,26 @@ go.textContent = TOUCH ? 'Tap to enter' : 'Click to enter';
 let playing = false;
 const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(false), onRestart: () => restart(),
   onThrow: () => throwRefusal() });
+// turning the phone to look (gyro.js), on a phone: started by the tap that starts the game; GYRO turns it off and on
+// (body.nogyro); not available here (an embedding page's frame, no sensor): GYRO goes (body.gyro-na)
+const gyro = TOUCH ? new Gyro(player, {
+  onUnavailable: (why) => {
+    document.body.classList.add(why === 'none' ? 'gyro-na' : 'nogyro');
+    refusals.say(why === 'none' ? 'TURNING THE PHONE TO LOOK ISN\'T AVAILABLE HERE' : 'MOTION ACCESS WAS DENIED', 2.5);
+  },
+}) : null;
+document.body.classList.toggle('nogyro', !gyro?.on);
+const gyroBtn = document.getElementById('gyro');
+gyroBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+gyroBtn.addEventListener('click', () => {
+  if (!gyro) return;
+  const on = gyro.toggle();
+  document.body.classList.toggle('nogyro', !on);
+  refusals.say(on ? 'TURN TO LOOK ON' : 'TURN TO LOOK OFF', 1.2);
+});
 function setPlaying(on) {
   playing = on;
+  gyro?.setActive(on);
   document.body.classList.toggle('playing', on);
   overlay.style.display = on ? 'none' : 'flex';
   if (!on) {
@@ -143,6 +162,8 @@ function setPlaying(on) {
 
 overlay.addEventListener('click', async () => {
   if (TOUCH) {
+    gyro.start();           // (first: an iPhone asks only inside the tap)
+    document.body.classList.add('gyro-asked');   // (the start screen's motion note has been read: not on a pause)
     setPlaying(true);
     // fullscreen where the browser allows it (Android, also inside an iframe that allows it; iOS Safari has none for a
     // page); either way up: the view and the controls follow the screen as it turns
@@ -403,4 +424,4 @@ function adapt(dt) {
   }
 }
 
-window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win };   // for debugging from the console
+window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win, gyro };   // for debugging from the console

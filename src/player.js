@@ -15,6 +15,7 @@ const GRAVITY = -20;
 // their ends 0.93; it was 5.2, 0.68 m); the capsule's top 2.76 m up at its height, under the 2.8 m ceilings
 const JUMP = 6.2;
 const SUBSTEPS = 5;
+const JUMP_HOLD = 0.2;      // s a jump() waits for the ground (a tap just before landing still jumps)
 
 const DOOR_STOP = THREE.MathUtils.degToRad(88);
 const STICK_DEAD = 0.12;    // the touch stick: ignored under this, walks under STICK_RUN, runs over it
@@ -41,6 +42,7 @@ export class Player {
     this.onLocked = null;     // walked into a locked door (its kind)
     this.rattleIn = 0;
     this.bob = 0;
+    this.jumpFor = 0;         // s a jump() still waits for the ground (touch.js: a tap)
     // Shift (walk) is read from every key and mouse event's own shiftKey, not from its key's down / up: a Shift
     // released while the browser isn't listening (user 2026-12-10, "isn't running at full speed": Cmd+Shift+4 for a
     // screenshot takes the keys away) left the player walking. Held keys are let go when the window loses focus,
@@ -69,6 +71,11 @@ export class Player {
     this._tp = new THREE.Vector3();
     this._cp = new THREE.Vector3();
     this._v = new THREE.Vector3();
+  }
+
+  // a jump as soon as there's ground under you (within JUMP_HOLD): a phone's tap anywhere (touch.js)
+  jump() {
+    this.jumpFor = JUMP_HOLD;
   }
 
   turn(yaw, pitch) {
@@ -110,7 +117,12 @@ export class Player {
       const target = w.water - (EYE - 0.15);
       this.vel.y += ((target - this.pos.y) * 6 - this.vel.y * 2.5) * dt;
     } else {
-      if (this.onGround && k.Space) { this.vel.y = JUMP; this.onGround = false; }
+      if (this.onGround && (k.Space || this.jumpFor > 0)) {
+        this.vel.y = JUMP;
+        this.onGround = false;
+        this.jumpFor = 0;
+      }
+      this.jumpFor = Math.max(0, this.jumpFor - dt);
       this.vel.y += GRAVITY * dt;
     }
     // horizontal: snappy on the ground, sluggish in the air and in the water
