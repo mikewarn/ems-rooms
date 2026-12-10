@@ -420,8 +420,25 @@ export async function loadWorld(scene, onProgress,
   scene.add(glow);
   // what it goes over (the stretchers, refilled each run: stretchers.js's place(); pager.js reads it)
   const obstacles = { list: [], version: 0 };
-  const hunter = makePager({ layout, model: P, glow, box: new THREE.Box3().setFromObject(P),    // (at the origin)
+  const pagerBox = new THREE.Box3().setFromObject(P);         // (at the origin)
+  const hunter = makePager({ layout, model: P, glow, box: pagerBox,
     start: start.pos.clone().setY(0), collider, obstacles });   // (the collider: the door heads and steps over and under it)
+
+  // ---- the start screen's shot (menushot.js; user 2026-12-10: the menu see-through, "show the pager hovering in the
+  // distance"): down the hero camera's hallway (A, toward its end), the pager under the first steadily lit fixture
+  // more than 4 m past the hero camera, over the hallway's middle, on its storey (else where Unreal had it,
+  // layout.pager); the room behind it for the camera: to the wall, less a metre
+  const heroAt = u2t(cam[0]);
+  const along = u2t(cam[1]).sub(heroAt).setY(0).normalize();
+  const past = (p) => (p.x - heroAt.x) * along.x + (p.z - heroAt.z) * along.z;
+  const aside = (p) => Math.abs((p.x - heroAt.x) * along.z - (p.z - heroAt.z) * along.x);
+  const over = lit.filter((L) => L.state === 'on' && L.storey === storeyOf(heroAt) && aside(L.pos) < 0.6 &&
+    past(L.pos) > 4).sort((a, b) => past(a.pos) - past(b.pos))[0];
+  const stageAt = over ? over.floor.clone().setY(over.floor.y - 0.1) : u2t(layout.pager.at_cm);
+  const behind = bvh.raycastFirst(new THREE.Ray(stageAt.clone().setY(stageAt.y + 1.35), along.clone().negate()),
+    THREE.DoubleSide);
+  const menuShot = { at: stageAt, along, back: behind ? behind.distance - 1 : 18,
+    lift: (layout.pager.hover_cm ?? 35) / 100 - pagerBox.min.y, scale: layout.pager.scale };
 
   // ---- the stretchers (user 2026-12-10: obstacles to jump over; stretchers.js): placed each run across hallways; their
   // boxes go in the run collider, their shape to the pager
@@ -487,6 +504,8 @@ export async function loadWorld(scene, onProgress,
     props: props.group,     // the props' InstancedMeshes (SM_Prop_<kind>__<slot>); userData: counts per kind, drawn
     wing: { x0: w[0] / 100, x1: w[1] / 100, z0: w[2] / 100, z1: w[3] / 100 },    // the pool wing (in the basement)
     pager: hunter,          // obj, center, touches(feet), spawn(feet), chase(dt, feet), pose(t)
+    menuShot,               // the start screen's shot: the pager's feet, the way the hallway runs toward it, the room
+                            // behind it, its model's origin over its feet, its scale (menushot.js)
     breakDoor: null,        // the room_doors id the break room is behind this run
     breakNumber: null,      // its number (H-427, B-316)
     doorFaces: locked,      // every door's face that doesn't open by itself, the break room's too (doorcheck.js)

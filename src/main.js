@@ -12,6 +12,7 @@ import { TouchControls } from './touch.js';
 import { DoorCheck } from './doorcheck.js';
 import { Refusals } from './refusals.js';
 import { Effects } from './effects.js';
+import { MenuShot } from './menushot.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -324,6 +325,10 @@ addEventListener('keydown', (e) => {
 const timer = new THREE.Timer();
 if (DEBUG && TOUCH) setPlaying(true);
 else if (DEBUG) overlay.style.display = 'none';
+// the start screen's shot behind the menu (menushot.js): the pager hovering far down hallway A, until the game first runs
+const menuShot = !DEBUG && world.menuShot ? new MenuShot(camera, world, document.querySelector('#overlay .stage'),
+  { hide: refusals.items.map((it) => it.g) }) : null;
+let title = !!menuShot;
 let t = 0;
 // the game's time: a frame's real time (to MAX_FRAME: past that, a stall, a hidden tab, it's lost) in steps of STEP at
 // most for what moves and collides: the player, the pager, the doors, the clipboards. (User 2026-12-10: "the player
@@ -338,6 +343,12 @@ renderer.setAnimationLoop((now) => {
   const dt = frame / steps;
   const active = DEBUG || playing || document.pointerLockElement === renderer.domElement;
   renderer.info.reset();
+  if (title && active) {                    // the game's begun: the player's view from now on
+    title = false;
+    menuShot.end();
+    camera.fov = fov();
+    camera.updateProjectionMatrix();
+  }
   for (let i = 0; i < steps; i++) {
     t += dt;
     const won = wonAt >= 0;
@@ -363,7 +374,9 @@ renderer.setAnimationLoop((now) => {
     shake = Math.max(0, shake - frame * 0.09);
   }
   grade.uniforms.dead.value = dying ? Math.min(1, (now - diedAt) / 800) : 0;
+  if (title) menuShot.frame(t);            // (before the lights are handed out from where it looks)
   world.update(t, frame, camera.position);
+  if (title) menuShot.pose(t);             // (after the pager's posed where it really is)
   const w = world.pools.find((q) => camera.position.x > q.x0 && camera.position.x < q.x1 &&
     camera.position.z > q.z0 && camera.position.z < q.z1 && camera.position.y < q.water);
   grade.uniforms.underwater.value = w ? 1 : 0;

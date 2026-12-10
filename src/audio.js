@@ -24,9 +24,9 @@ const FILES = ['SW_Pager_Far', 'SW_Pager_Near', 'SW_Breath_Run', 'SW_Breath_Idle
 const CHEER = 0.7;
 const CHEER_LEN = 4.3;
 
-// the running breath's level (user, 2026-12-08: "lower the breathing volume a little bit": 0.8 then, -3 dB now);
-// the calm breath follows it
-const BREATH = 0.57;
+// the running breath's level (user, 2026-12-08: "lower the breathing volume a little bit": 0.8 then 0.57, -3 dB;
+// 2026-12-10: "lower the volume of the breathing to about half": 0.285, -6 dB more); the calm breath follows it
+const BREATH = 0.285;
 
 const smooth = (param, v, ctx, tc = 0.05) => param.setTargetAtTime(v, ctx.currentTime, tc);
 

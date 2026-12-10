@@ -15,33 +15,44 @@
        with its wings; the tagline under the title, the controls last. Then "a little more dark and creepy, keep the
        same colors": near-black navy, film grain, scan lines, a vignette; the title's paint chipped and stained
        (its SVG filter), flickering like the hallways' lights; the pager's LED blinking in the banner; the button's
-       glow breathing. No motion for anyone whose device asks for less */
+       glow breathing. No motion for anyone whose device asks for less. Then (the same day) see-through: the pager
+       hovering far down hallway A behind it (menushot.js), the menu parted round it (.stage, the gap it's fitted to),
+       dark only where the words are and at the edges, the dark there closing in and easing off; out of black once the
+       level's loaded (.veil) */
     :root { --navy: #142040; --slate: #455d88; --red: #b14b4b; --red-hi: #e0645f; --white: #fcfcfc; --mist: #a9b3cb;
       --dim: #6e7ea2; --ink: #0a1226; }
-    #overlay { position: fixed; inset: 0; display: flex; overflow-y: auto; z-index: 3; cursor: pointer; user-select: none;
-      color: var(--white); text-align: center;
-      background: radial-gradient(ellipse 70% 62% at 50% 40%, rgba(17, 28, 56, 0.9), rgba(3, 6, 14, 0.985) 82%);
+    #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; overflow-y: auto; z-index: 3;
+      cursor: pointer; user-select: none; color: var(--white); text-align: center;
+      background: linear-gradient(rgba(2, 4, 10, 0.9), rgba(2, 4, 10, 0.52) 24%, rgba(4, 8, 20, 0.1) 42%,
+          rgba(4, 8, 20, 0.1) 58%, rgba(2, 4, 10, 0.58) 74%, rgba(2, 4, 10, 0.93)), rgba(12, 22, 48, 0.24);
       font-family: "Avenir Next Condensed", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", "Helvetica Neue",
         Arial, sans-serif; }
     #overlay::before { content: ""; position: fixed; inset: -60%; pointer-events: none; opacity: 0.1;
       background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); animation: br-grain 0.8s steps(1, end) infinite; }
     #overlay::after { content: ""; position: fixed; inset: 0; pointer-events: none;
       background: repeating-linear-gradient(rgba(0, 0, 0, 0.24) 0 1px, transparent 1px 3px),
-        radial-gradient(ellipse 72% 68% at 50% 45%, transparent 38%, rgba(0, 0, 0, 0.78)); }
+        radial-gradient(ellipse 74% 70% at 50% 48%, transparent 32%, rgba(0, 0, 0, 0.86));
+      animation: br-close 9s ease-in-out infinite; }
+    @keyframes br-close { 0%, 100% { opacity: 0.8; } 50% { opacity: 1; } }
+    #overlay .veil { position: fixed; inset: 0; pointer-events: none; background: #020409;
+      transition: opacity 2.8s ease-in 0.2s; }
+    #overlay:not(.loading) .veil { opacity: 0; }
     @keyframes br-grain { 0% { transform: translate(0, 0); } 20% { transform: translate(-6%, 4%); }
       40% { transform: translate(4%, -7%); } 60% { transform: translate(-3%, 7%); } 80% { transform: translate(7%, 2%); } }
     /* a failing tube: mostly on, now and then a stutter */
     @keyframes br-flicker { 0% { opacity: 1; } 56% { opacity: 0.32; } 56.6% { opacity: 1; } 57.3% { opacity: 0.1; }
       58.2% { opacity: 0.8; } 58.8% { opacity: 0.22; } 59.5% { opacity: 1; } 85% { opacity: 0.5; } 85.5% { opacity: 1; } }
-    #overlay .menu { position: relative; z-index: 1; margin: auto; padding: 28px 20px; display: flex;
-      flex-direction: column; align-items: center; }
+    #overlay .menu { position: relative; z-index: 1; flex: 1 0 auto; padding: min(28px, 4vh) 20px min(22px, 3vh);
+      display: flex; flex-direction: column; align-items: center; }
+    #overlay .top, #overlay .bottom { display: flex; flex-direction: column; align-items: center; }
+    #overlay .stage { flex: 1 1 auto; min-height: 1vh; }
     #overlay .stars { width: 66px; height: auto; fill: var(--white); opacity: 0.45; margin-bottom: 12px; }
     #overlay .stars polygon:nth-child(2) { animation: br-flicker 6.5s steps(1, end) infinite 1.7s; }
     #overlay h1 { margin: 0; line-height: 0; }
-    #overlay .title { width: min(540px, 82vw, 58vh); height: auto; aspect-ratio: 536 / 255.6;
+    #overlay .title { width: min(540px, 82vw, 46vh); height: auto; aspect-ratio: 536 / 255.6;
       filter: drop-shadow(0 0 26px rgba(177, 75, 75, 0.3)) drop-shadow(0 8px 14px rgba(0, 0, 0, 0.85));
       animation: br-flicker 9s steps(1, end) infinite; }
-    #overlay .banner { position: relative; margin: 24px 60px 0; padding: 9px 20px 8px; max-width: 600px;
+    #overlay .banner { position: relative; margin: min(24px, 2.6vh) 60px 0; padding: 9px 20px 8px; max-width: 600px;
       color: rgba(252, 252, 252, 0.88); background: rgba(9, 15, 32, 0.95); border: 2px solid rgba(252, 252, 252, 0.72);
       box-shadow: 0 0 0 3px var(--ink), 0 10px 28px rgba(0, 0, 0, 0.75);
       font-size: 15px; font-weight: 700; line-height: 1.35; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -55,11 +66,11 @@
         transparent 64% 72%, var(--slate) 72%); }
     #overlay .banner::before { right: calc(100% + 11px); transform: skewY(16deg); clip-path: polygon(38% 0, 100% 0, 100% 100%, 0 100%); }
     #overlay .banner::after { left: calc(100% + 11px); transform: skewY(-16deg); clip-path: polygon(0 0, 62% 0, 100% 100%, 0 100%); }
-    #overlay .objective { margin: 22px 0 0; font-size: 17px; color: var(--mist); letter-spacing: 0.02em;
+    #overlay .objective { margin: 0; font-size: 17px; color: var(--mist); letter-spacing: 0.02em;
       text-shadow: 0 2px 8px #000; }
     #overlay .objective b { color: var(--red-hi); letter-spacing: 0.06em; }
-    #overlay .hint { margin: 8px 0 0; font-size: 15px; font-style: italic; color: var(--dim); }
-    #overlay .go { margin: 28px 0 0; padding: 11px 32px 10px; font-size: 18px; font-weight: 700; letter-spacing: 0.22em;
+    #overlay .hint { margin: 8px 0 0; font-size: 15px; font-style: italic; color: var(--dim); text-shadow: 0 2px 8px #000; }
+    #overlay .go { margin: min(28px, 3vh) 0 0; padding: 11px 32px 10px; font-size: 18px; font-weight: 700; letter-spacing: 0.22em;
       text-transform: uppercase; color: var(--white); background: linear-gradient(var(--red), #7c3333);
       border: 2px solid rgba(252, 252, 252, 0.82); border-radius: 3px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
       box-shadow: 0 0 0 3px var(--ink), 0 0 16px rgba(177, 75, 75, 0.3), 0 10px 26px rgba(0, 0, 0, 0.7);
@@ -68,15 +79,16 @@
     #overlay:hover .go { background: linear-gradient(#c4524f, #8e3a3a); }
     #overlay.loading .go { background: linear-gradient(var(--slate), #2c3c5c); color: var(--mist); animation: none; }
     #overlay .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px 20px; max-width: 700px;
-      margin-top: 34px; padding-top: 18px; border-top: 1px solid rgba(69, 93, 136, 0.4);
-      font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+      margin-top: min(34px, 3.6vh); padding-top: min(18px, 2vh); border-top: 1px solid rgba(69, 93, 136, 0.4);
+      font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); text-shadow: 0 1px 6px #000; }
     #overlay .controls span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
     #overlay .controls .tip { color: var(--mist); }
     #overlay kbd { font: 700 11px/1 inherit; font-family: inherit; min-width: 13px; padding: 4px 6px 3px;
       color: rgba(252, 252, 252, 0.85); background: rgba(6, 10, 22, 0.92); border: 1px solid rgba(169, 179, 203, 0.32);
       border-bottom-width: 2px; border-radius: 4px; letter-spacing: 0.06em; }
     @media (prefers-reduced-motion: reduce) {
-      #overlay::before, #overlay .title, #overlay .stars polygon, #overlay .banner b::before, #overlay .go { animation: none; } }
+      #overlay::before, #overlay::after, #overlay .title, #overlay .stars polygon, #overlay .banner b::before,
+      #overlay .go { animation: none; } }
     body:not(.touch) #overlay .controls.touch-only, body.touch #overlay .controls.desk-only { display: none; }
     #crosshair { position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 2px;
       background: rgba(255, 255, 255, 0.35); pointer-events: none; }
@@ -91,12 +103,12 @@
       env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left)); }
     body.touch #overlay .menu { padding: 3vmin 8px; }
     body.touch #overlay .stars { width: clamp(44px, 12vmin, 66px); margin-bottom: 2vmin; }
-    body.touch #overlay .title { width: min(520px, 84vw, 54vh); }
+    body.touch #overlay .title { width: min(520px, 84vw, 44vh); }
     body.touch #overlay .banner { margin: 3.4vmin 36px 0; padding: 7px 12px 6px; font-size: clamp(11px, 3.3vmin, 15px); }
     body.touch #overlay .banner::before, body.touch #overlay .banner::after { width: 24px; }
     body.touch #overlay .banner::before { right: calc(100% + 8px); }
     body.touch #overlay .banner::after { left: calc(100% + 8px); }
-    body.touch #overlay .objective { margin-top: 3.4vmin; font-size: clamp(13px, 3.8vmin, 17px); }
+    body.touch #overlay .objective { font-size: clamp(13px, 3.8vmin, 17px); }
     body.touch #overlay .hint { margin-top: 1.2vmin; font-size: clamp(12px, 3.4vmin, 15px); }
     body.touch #overlay .go { margin-top: 4.4vmin; padding: 10px 28px 9px; font-size: clamp(15px, 4.6vmin, 19px); }
     body.touch #overlay .controls { margin-top: 4.4vmin; padding-top: 2.6vmin; gap: 6px 14px; font-size: clamp(10px, 2.9vmin, 12px); }
@@ -185,10 +197,15 @@
 </head>
 <body>
   <div id="overlay" class="loading">
+    <div class="veil"></div>
     <div class="menu">
+      <div class="top">
       <svg class="stars" viewBox="0 0 84 26" aria-hidden="true"><polygon points="12.0,6.5 14.1,12.1 20.1,12.4 15.4,16.1 17.0,21.9 12.0,18.6 7.0,21.9 8.6,16.1 3.9,12.4 9.9,12.1"/><polygon points="42.0,1.0 44.8,8.6 52.9,8.9 46.6,14.0 48.8,21.8 42.0,17.3 35.2,21.8 37.4,14.0 31.1,8.9 39.2,8.6"/><polygon points="72.0,6.5 74.1,12.1 80.1,12.4 75.4,16.1 77.0,21.9 72.0,18.6 67.0,21.9 68.6,16.1 63.9,12.4 69.9,12.1"/></svg>
       <h1><svg class="title" viewBox="-9 -9 536 255.6" role="img" aria-label="The EMS Rooms"><defs><g id="ttl-a"><path transform="translate(0 0)" d="M4,0H72Q76,0 76,4V22H0V4Q0,0 4,0Z"/><path transform="translate(0 0)" d="M26,28H50V100H26Z"/><path transform="translate(86 0)" d="M0,0H24V100H0Z"/><path transform="translate(86 0)" d="M52,0H76V100H52Z"/><path transform="translate(86 0)" d="M30,39H46V61H30Z"/><path transform="translate(172 0)" d="M0,0H24V100H0Z"/><path transform="translate(172 0)" d="M30,0H64V22H30Z"/><path transform="translate(172 0)" d="M30,39H58V61H30Z"/><path transform="translate(172 0)" d="M30,78H64V100H30Z"/><path transform="translate(272 0)" d="M0,0H24V100H0Z"/><path transform="translate(272 0)" d="M30,0H64V22H30Z"/><path transform="translate(272 0)" d="M30,39H58V61H30Z"/><path transform="translate(272 0)" d="M30,78H64V100H30Z"/><path transform="translate(346 0)" d="M0,0H24V100H0Z"/><path transform="translate(346 0)" d="M68,0H92V100H68Z"/><path transform="translate(346 0)" d="M30,0H41L46,16L51,0H62V16L52,62H40L30,16Z"/><path transform="translate(448 0)" d="M70,0V22H24V39H40V61H18Q0,61 0,43V18Q0,0 18,0Z"/><path transform="translate(448 0)" d="M46,39H52Q70,39 70,57V82Q70,100 52,100H0V78H46Z"/></g><g id="ttl-b" transform="translate(0 116) scale(1.2160)"><path transform="translate(0 0)" d="M0,0H24V100H0Z"/><path transform="translate(0 0)" d="M30,0H52Q72,0 72,20V38Q72,58 52,58H30V38H48V20H30Z"/><path transform="translate(0 0)" d="M36,64H54L72,100H52Z"/><path transform="translate(82 0)" d="M35,0V22H24V78H35V100H22Q0,100 0,78V22Q0,0 22,0Z"/><path transform="translate(82 0)" d="M41,0H54Q76,0 76,22V78Q76,100 54,100H41V78H52V22H41Z"/><path transform="translate(168 0)" d="M35,0V22H24V78H35V100H22Q0,100 0,78V22Q0,0 22,0Z"/><path transform="translate(168 0)" d="M41,0H54Q76,0 76,22V78Q76,100 54,100H41V78H52V22H41Z"/><path transform="translate(254 0)" d="M0,0H24V100H0Z"/><path transform="translate(254 0)" d="M68,0H92V100H68Z"/><path transform="translate(254 0)" d="M30,0H41L46,16L51,0H62V16L52,62H40L30,16Z"/><path transform="translate(356 0)" d="M70,0V22H24V39H40V61H18Q0,61 0,43V18Q0,0 18,0Z"/><path transform="translate(356 0)" d="M46,39H52Q70,39 70,57V82Q70,100 52,100H0V78H46Z"/></g><mask id="ttl-ma" maskUnits="userSpaceOnUse" x="-9" y="-9" width="536" height="255.6"><rect x="-9" y="-9" width="536" height="255.6" fill="#fff"/><use href="#ttl-a" fill="#000" stroke="#000" stroke-width="7" stroke-linejoin="round"/></mask><mask id="ttl-mb" maskUnits="userSpaceOnUse" x="-9" y="-9" width="536" height="255.6"><rect x="-9" y="-9" width="536" height="255.6" fill="#fff"/><use href="#ttl-b" fill="#000" stroke="#000" stroke-width="7" stroke-linejoin="round"/></mask><filter id="ttl-wear" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="3" seed="4" result="warp"/><feDisplacementMap in="SourceGraphic" in2="warp" scale="3.5" xChannelSelector="R" yChannelSelector="G" result="rough"/><feTurbulence type="fractalNoise" baseFrequency="0.12" numOctaves="3" seed="9" result="grit"/><feColorMatrix in="grit" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 18.0 0 0 0 -12.6" result="chips"/><feComposite in="rough" in2="chips" operator="out" result="worn"/><feTurbulence type="fractalNoise" baseFrequency="0.011 0.028" numOctaves="3" seed="21" result="blot"/><feColorMatrix in="blot" type="matrix" values="1.15 0 0 0 0.12 1.15 0 0 0 0.12 1.15 0 0 0 0.12 0 0 0 0 1" result="stain"/><feBlend in="worn" in2="stain" mode="multiply" result="dirty"/><feComposite in="dirty" in2="worn" operator="in"/></filter></defs><g filter="url(#ttl-wear)"><use href="#ttl-a" fill="#b14b4b" stroke="#b14b4b" stroke-width="14" stroke-linejoin="round" mask="url(#ttl-ma)"/><use href="#ttl-a" fill="#fcfcfc"/><use href="#ttl-b" fill="#fcfcfc" stroke="#fcfcfc" stroke-width="14" stroke-linejoin="round" mask="url(#ttl-mb)"/><use href="#ttl-b" fill="#b14b4b"/></g></svg></h1>
       <p class="banner"><b>Calls are pending.</b> Hide from the pager to avoid getting dispatched.</p>
+      </div>
+      <div class="stage"></div>
+      <div class="bottom">
       <p class="objective">Find the EMS break room. <b>REFUSAL</b> forms stun the pager.</p>
       <p class="hint">Somewhere, the coffee's still warm.</p>
       <p class="go" id="go">Loading&hellip;</p>
@@ -207,6 +224,7 @@
         <span><kbd>Right thumb</kbd> look</span>
         <span>Push further to run</span>
         <span class="tip">Stand at a door to try it</span>
+      </div>
       </div>
     </div>
   </div>

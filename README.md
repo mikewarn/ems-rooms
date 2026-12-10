@@ -135,6 +135,24 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   PENDING."; the objective, the coffee line, a red button with a breathing glow; the controls as key caps. Reduced
   motion stops the grain, flicker, LED and glow. Checked on a desktop, a phone upright (375 x 812) and sideways
   (740 x 360: the stars and the coffee line drop out under 440 px tall), tapping in.
+- Pushed 2026-12-10, the day's second push (user: "lower the volume of the breathing to about half volume. give
+  the menu just a little more of a dark, ominous and eerie vibe. We can even make the background transparent and show
+  the pager hovering in the distance"):
+  - The breathing at half (`BREATH` 0.285 in audio.js; the calm breath follows it).
+  - The start screen see-through, over a shot of the pager hovering far down hallway A (`src/menushot.js`, while the
+    start screen's up until the game first runs; paused, the menu shows the game as it is). world.js finds the shot
+    from the layout (`world.menuShot`): along the hero camera's hallway, the pager under the first steadily lit dome
+    past the hero spot (A's x 22.2: the lit end behind it, the flickering dome at 15 between), the room behind for the
+    camera. The camera's level, its lens shifted (`setViewOffset`) to put the pager in the menu's gap (`.stage`, between
+    the banner and the objective); its field of view and distance fit the pager to the gap (18 m back on a computer;
+    a phone held upright, 9 m and wider, not a slit); a slow hand-held drift. The game's pager isn't moved: its model
+    and glow are re-posed after world.update (the glow 18 but reaching 1.35 m, its face and not the floor: further,
+    the glossy floor drew it as a streak), the glow stuttering like the lights, creeping up to 3 m nearer the longer
+    the menu's up. The REFUSAL clipboards are hidden meanwhile (the first floats near the start, in this hallway: edge
+    on, a thin line in front of the pager). The menu: dark only behind the words and at the edges, the edges closing in
+    and easing off (9 s), a navy cast; out of black once the level's loaded (`.veil`). Checked on a desktop, a phone
+    upright and sideways (a small gap even there), tapping in (the player's view, the lens, the clipboards, the glow
+    all back), pausing (the game's own view behind), no console errors.
 - Door check, on every device (`src/doorcheck.js`, user 2026-12-08; computers too since the user's "bring that back
   and make it last one second"): stand in front of a door (within 1.2 m of it, facing it or not) and a bar fills for
   1 s under "CHECKING" and the door's number. The break room's door: "UNLOCKED", a click, and it swings open into the
@@ -233,8 +251,9 @@ dying (reaching the break room is only a place the pager can't follow into).
 
 Kept current for whoever picks this up next (another agent or a person). Last updated 2026-12-10. Everything here
 is committed and pushed to https://github.com/mikewarn/ems-rooms (`main`), which publishes it (see Publish), up to
-the 2026-12-10 push (the psych ward, the music, the stretchers, the signs' lettering, the running speed, the start
-screen in the logo's colours); anything newer says so.
+the 2026-12-10 pushes (the psych ward, the music, the stretchers, the signs' lettering, the running speed, the start
+screen in the logo's colours; then the start screen see-through over the pager, the breathing at half); anything
+newer says so.
 
 Done (2026-12-09 and 2026-12-10; committed and pushed 2026-12-10):
 - The psych ward upstairs and the music (see What it does), by an agent session that ended before writing this up.
