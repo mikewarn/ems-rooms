@@ -3,8 +3,9 @@
 // should be no more than 3 clip boards randomly distributed across the map that float in the middle of the hallway
 // for the player to pick up, and they can use a throw button to throw it at the pager").
 //
-// Each run: COUNT clipboards, each over the middle of a hallway (the pager's nav rectangles, none in a pool), apart
-// from each other and from the start. They bob and turn to face you, the form glowing a little (else they're lost
+// Each run: COUNT clipboards, each over the middle of a hallway (the pager's nav rectangles, none in a pool): the first
+// near the start, in sight (user 2026-12-10: "Have a refusal form spawn somewhere near the player when the game
+// starts": one of the three, keeping to "no more than 3"), the others apart from each other and from the start. They bob and turn to face you, the form glowing a little (else they're lost
 // in the dark). Walk into one to pick it up; carried, one shows in your right hand. Thrown (click or F; THROW on a
 // phone) it flies where you look, flat and spinning like a frisbee with a little lift. Into the pager: it's stunned
 // (pager.js's STUN) and the clipboard is spent (it clatters down and shrinks away). Into a wall or the floor: it
@@ -19,7 +20,11 @@ const T = 0.006;
 const FLOAT_H = 1.15;           // m over the hallway's floor
 const PICK = 0.8;               // m from your axis to it: picked up
 const APART = 22;               // m between any two, at least (less if the map can't fit them)
-const FROM_START = 12;          // m from the start, at least
+const FROM_START = 12;          // m from the start, at least (all but the first)
+const NEAR = [3, 6];            // m from the start: the first one (seen from your eyes there, ahead of you if it can be;
+                                // the start faces the directory board across hallway A, so it's up or down A, a turn
+                                // away; at 9 m it was a few pixels against the far door)
+const AHEAD = 0.5;              // cos of the angle off the way you face at the start it's ahead within (60 deg)
 const SPEED = 18;               // m/s thrown
 const LIFT_G = 3.5;             // m/s² while it flies flat (its lift); 9.8 once it's hit something
 const R = 0.12;                 // m: how near the pager counts as a hit
@@ -203,20 +208,24 @@ export class Refusals {
     this.show();
   }
 
-  // COUNT spots over the middle of hallways (nav rectangles at least 1.8 m across and 3 m long, flat, out of the
-  // pools), FROM_START from the start and APART from each other, at random along the hallways
+  // COUNT spots over the middle of hallways (nav rectangles at least 1.8 m across and 3 m long, flat: not a flight of
+  // stairs; out of the pools and the stairwells): the first NEAR the start (nearSpot), the rest on any storey,
+  // FROM_START from the start and APART from each other, at random along the hallways
   spots(start) {
     const pools = this.world.pools || [];
+    const wells = this.world.stairwells || [];
     const rects = this.world.pager.nav.rects.filter((r) => {
       const a = r.x1 - r.x0;
       const b = r.z1 - r.z0;
-      return r.ya === r.yb && Math.min(a, b) >= 1.8 && Math.max(a, b) >= 3 &&
-        !pools.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.z0 < q.z1 && r.z1 > q.z0);
+      const over = (q) => r.x0 < q.x1 && r.x1 > q.x0 && r.z0 < q.z1 && r.z1 > q.z0;
+      return r.ya === r.yb && Math.min(a, b) >= 1.8 && Math.max(a, b) >= 3 && !pools.some(over) &&
+        !wells.some((q) => over(q) && r.ya > q.y0 - 0.5 && r.ya < q.y1);
     });
     const len = rects.map((r) => Math.max(r.x1 - r.x0, r.z1 - r.z0));
     const sum = len.reduce((a, b) => a + b, 0);
+    const near = this.nearSpot(start, rects);
     for (let apart = APART; apart > 2; apart *= 0.8) {
-      const out = [];
+      const out = near ? [near] : [];
       for (let tries = 0; tries < 400 && out.length < COUNT; tries++) {
         let u = Math.random() * sum;
         let r = rects[0];
@@ -229,11 +238,41 @@ export class Refusals {
           alongX ? (r.z0 + r.z1) / 2 : THREE.MathUtils.lerp(r.z0 + 0.8, r.z1 - 0.8, f));
         if (Math.hypot(p.x - start.x, p.z - start.z) < FROM_START && Math.abs(p.y - FLOAT_H - start.y) < 2) continue;
         if (out.some((q) => q.distanceTo(p) < apart)) continue;
+        // (not over a stretcher, stretchers.js: you'd have to jump for it)
+        if ((this.world.stretchers?.spots || []).some((s) => Math.abs(s.pos.y + FLOAT_H - p.y) < 1.5 &&
+          Math.hypot(s.pos.x - p.x, s.pos.z - p.z) < 2.5)) continue;
         out.push(p);
       }
       if (out.length === COUNT || !rects.length) return out;
     }
-    return [];
+    return near ? [near] : [];
+  }
+
+  // the first: over a hallway on the start's storey, NEAR from it, in sight of your eyes there; within AHEAD of the
+  // way you face at the start if any is, else anywhere round; at random among them (so a little different each run)
+  nearSpot(start, rects) {
+    const eye = start.clone();
+    eye.y += 1.6;
+    const look = this.world.start?.look;
+    const ahead = look && new THREE.Vector3(look.x - start.x, 0, look.z - start.z).normalize();
+    const seen = [];
+    for (const r of rects) {
+      if (Math.abs(r.ya - start.y) > 0.5) continue;
+      const alongX = r.x1 - r.x0 >= r.z1 - r.z0;
+      const [a0, a1] = alongX ? [r.x0 + 0.8, r.x1 - 0.8] : [r.z0 + 0.8, r.z1 - 0.8];
+      for (let a = a0; a <= a1; a += 0.5) {
+        const p = alongX ? new THREE.Vector3(a, r.ya + FLOAT_H, (r.z0 + r.z1) / 2)
+          : new THREE.Vector3((r.x0 + r.x1) / 2, r.ya + FLOAT_H, a);
+        const d = Math.hypot(p.x - start.x, p.z - start.z);
+        if (d < NEAR[0] || d > NEAR[1] || this.cast(eye, p)) continue;
+        if ((this.world.stretchers?.spots || []).some((s) => Math.abs(s.pos.y + FLOAT_H - p.y) < 1.5 &&
+          Math.hypot(s.pos.x - p.x, s.pos.z - p.z) < 2.5)) continue;
+        seen.push({ p, cos: ahead ? ((p.x - start.x) * ahead.x + (p.z - start.z) * ahead.z) / d : 1 });
+      }
+    }
+    const front = seen.filter((c) => c.cos > AHEAD);
+    const pool = front.length ? front : seen;
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)].p : null;
   }
 
   // the count under the crosshair (computers), the THROW button's (phones)

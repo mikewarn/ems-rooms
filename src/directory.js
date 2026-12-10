@@ -11,15 +11,21 @@ const GLOW = 9;                 // the face's emissive intensity (lower and it's
 const ALWAYS = ['ELECTRICAL', 'BOILER ROOM'];
 const OTHERS = 4;               // more of the basement's rooms, at random
 const FONT = 'Helvetica, Arial, sans-serif';
+// a door number's floor, by its first letter: the board's line under the break room's number, the legend's entry
+// (user, 2026-12-09: the floor upstairs is a psych ward)
+const FLOORS = { U: ['PSYCH WARD  ·  UPSTAIRS', 'U- psych ward'], H: ['THIS FLOOR', 'H- this floor'],
+  B: ['BASEMENT', 'B- basement'] };
 const C = {
   bg: '#0c1a2c', band: '#1d4f91', text: '#e9edf2', dim: '#8796a8', amber: '#ffc23d', rule: '#30455f',
   hall: '#5d6f86', wingLine: '#7c8ea5', stairs: '#3fbf6a', here: '#ff4a3d',
 };
 
 export class Directory {
-  // spec: layout.directory; u2t / axis: world.js's (Unreal cm -> three.js m; an Unreal direction -> three.js)
-  constructor(spec, { u2t, axis, anisotropy = 4 }) {
+  // spec: layout.directory; u2t / axis: world.js's (Unreal cm -> three.js m; an Unreal direction -> three.js); floors:
+  // the door numbers' first letters (U, H, B: the storeys with doors; the legends list those)
+  constructor(spec, { u2t, axis, anisotropy = 4, floors = new Set(['H', 'B']) }) {
     this.spec = spec;
+    this.floors = Object.keys(FLOORS).filter((f) => floors.has(f));
     const [wcm, hcm] = spec.size_cm;
     this.canvas = document.createElement('canvas');
     this.canvas.width = W;
@@ -73,12 +79,12 @@ export class Directory {
     g.fillText(chosen ? chosen.number : '—', L - 4, 222);
     g.fillStyle = C.dim;
     g.font = `500 24px ${FONT}`;
-    if (chosen) g.fillText(`${chosen.number[0] === 'B' ? 'BASEMENT' : 'THIS FLOOR'}  ·  WING ${chosen.wing}`, L, 292);
+    if (chosen) g.fillText(`${(FLOORS[chosen.number[0]] || FLOORS.H)[0]}  ·  WING ${chosen.wing}`, L, 292, R - L);
     g.fillStyle = C.rule;
     g.fillRect(L, 322, R - L, 3);
 
     // the basement's rooms: electrical and the boiler room, then a few others, one door of each at random
-    const labelled = doors.filter((d) => d.label && d !== chosen);
+    const labelled = doors.filter((d) => d.label && d !== chosen && d.number?.[0] === 'B');
     const kinds = [...new Set(labelled.map((d) => d.label))].filter((k) => !ALWAYS.includes(k));
     for (let i = kinds.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -105,7 +111,7 @@ export class Directory {
     g.textAlign = 'left';
     g.fillStyle = C.dim;
     g.font = `500 20px ${FONT}`;
-    g.fillText('H- this floor   B- basement   first digit: the wing', L, H - 30);
+    g.fillText(`${this.floors.map((f) => FLOORS[f][1]).join('   ')}   first digit: the wing`, L, H - 30, W - 2 * L);
 
     this.map(g, 610, 120, 374, H);
     this.tex.needsUpdate = true;
@@ -149,9 +155,10 @@ export class Directory {
     g.fillStyle = C.here;
     g.fillText('YOU ARE HERE', x0, y0 + size + 30);
     g.fillStyle = C.stairs;
-    g.fillText('STAIRS', x0 + 200, y0 + size + 30);
+    // (up as well as down, when there's a floor upstairs)
+    g.fillText(this.floors.includes('U') ? 'STAIRS ↑↓' : 'STAIRS', x0 + 200, y0 + size + 30, W - x0 - 216);
     g.fillStyle = C.dim;
     g.font = `500 20px ${FONT}`;
-    g.fillText('H-7xx / B-7xx: wing 7', x0, Math.min(H - 30, y0 + size + 66));
+    g.fillText(`${this.floors.map((f) => `${f}-7xx`).join(' / ')}: wing 7`, x0, Math.min(H - 30, y0 + size + 66), W - x0 - 16);
   }
 }

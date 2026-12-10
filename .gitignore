@@ -3,3 +3,5 @@ dist/
 build/
 .DS_Store
 __pycache__/
+# the user's original audio (the game ships the AAC copies in public/assets/audio)
+source/

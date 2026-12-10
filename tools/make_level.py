@@ -24,7 +24,17 @@ the web version can change without touching the Unreal project. Since then:
     prints, grilles, detectors, sprinklers, corner guards, utility doors, sign plates, electrical panels) are built
     once each (SM_Prop_<kind>, a @prop() builder drawing at t = 0 on the run PR, floor z = 0) and placed by put() /
     put_at() into layout.json's props; the game instances them. Per-door text (room numbers, stencils, labels) stays in
-    SM_Details, flat (thick 0). Built per door (a bevelled bmesh per box), the fittings took minutes
+    SM_Details, flat (thick 0); the basement's in SM_Details_B. Built per door (a bevelled bmesh per box), the
+    fittings took minutes
+  - the stairwells (user, 2026-12-09): each one wider (SHAFTS), lane D down to the basement as before and lane U up
+    to a third storey, Level 1 (L1, its floor 3.6 m up), a divider between them; their walls are one mesh, SM_Shafts,
+    every face explicit (the old boxes skipped faces that showed: a see-through end wall, slots over the doorways)
+  - Level 1, a psychiatric unit (user, 2026-12-09): its own lattice of hallways (L1_HALLS) from lane U's doorways;
+    build() makes each storey from the same functions (plan_doors, walls, floor, ceiling, hall_fittings,
+    corner_guards, ceiling_fittings); two-tone green walls (PaintGreen), checkered vinyl tiles (VCTChecker,
+    T_VCTChecker_C), steel ward doors with observation windows (WardFrame, SM_WardLeaf), no crash rails or sconces,
+    flat signs, convex mirrors, CCTV domes, wire cages over the lights. SM_Walls_L1, SM_Floor_L1, SM_Ceiling_L1,
+    SM_Trim_L1, SM_Details_L1
 
 Writes build/level/ (export_level.py turns it into public/assets/): SM_*.fbx (Blender's frame), the textures,
 layout.json (Unreal's frame in cm, as before: x along hallway A, y right, z up).
@@ -43,7 +53,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from meshkit import MB, fit_text, flat_uv, metre_uv, text_raw   # noqa: E402
+from meshkit import MB, fit_text, flat_uv, metre_uv, text_extent, text_raw   # noqa: E402
 import break_room                                  # noqa: E402
 
 WEB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -99,13 +109,84 @@ BR_CLEAR = (-2.7, 2.8, 0.0, 5.45)
 # 280 mm treads (3.6 m) from a landing at x 14.05-15 to the basement, out through a door in its end wall
 # the stairwells (user, 2026-10-25: "two exit doors that the player can use to get upstairs or downstairs", and no
 # other exits): each a shaft (outer, on the CS grid) behind a hallway's dead end, entered through an exit door in its
-# 0.3 m front wall (a push door, setup_backrooms makes it swing), a 0.9 m landing, 20 risers of 180 mm on 280 mm treads
-# (3.6 m) down along +x, a 1 m landing, a doorway in its end wall into the basement
+# 0.3 m front wall (a push door, setup_backrooms makes it swing), a landing (LANDING), 20 risers of 180 mm on 280 mm treads
+# (3.6 m) down along +x, a landing at the foot, a doorway in its end wall into the basement
 SHAFT_WT = 0.3
-SHAFTS = [(13.8, 21.6, 13.8, 15.6),        # at hallway D's end (inside y 14.1-15.3)
-          (24.0, 31.8, -1.5, 0.3)]         # behind hallway A's end: the reference's exit door (inside y -1.2..0)
-LANDING, RISE, RUN, RISERS = 0.9, 0.18, 0.28, 20
-STAIR_DOOR_H = 2.4                        # the basement doorways at the bottom (1 m wide)
+# (user, 2026-12-09: "are we able to add another level on top of the existing ones? ... enough space in both staircase
+# areas to add steps going upstairs"): each stairwell is two lanes wide now, widened one lane toward +y. Lane D (the old
+# one, as it was): the exit door at Level 0, the flight down to the basement. Lane U (new, beside it): a flight of the
+# same 20 risers up from Level 0's landing (which spans both lanes) to a landing at Level 1 and a doorway through the
+# end wall into Level 1's hallways. A 0.3 m divider between the lanes from the first riser on (over the landing only
+# above Level 0's ceiling); lane D's ceiling at H, lane U's at Level 1's (L1 + H); below Level 0's floor lane U is solid
+SHAFTS = [(13.8, 21.6, 13.8, 17.1),        # at hallway D's end (lane D y 14.1-15.3, lane U 15.6-16.8)
+          (24.0, 31.8, -1.5, 1.8)]         # behind hallway A's end: the reference's exit door (lane D y -1.2..0, U 0.3-1.5)
+LANE = 1.2                                # each lane's width inside
+# Level 0's landing, from the front wall to the first riser. 1.2 m (user, 2026-12-09: "i cant walk my player through
+# the opening to go upstairs, we need to widen that part up a bit": through the exit door, in lane D's line, the player
+# (a 0.7 m capsule, player.js) turns right across the landing into lane U; at 0.9 m, with the divider-side handrails
+# reaching 0.3 m over it, that was a 0.59 m gap). The flights' far landings (lane D's foot, lane U's top) are 0.68 m
+LANDING, RISE, RUN, RISERS = 1.2, 0.18, 0.28, 20
+STAIR_DOOR_H = 2.4                        # the basement doorways at the bottom, Level 1's at the top (1 m wide)
+L1 = RISERS * RISE                        # Level 1's floor (3.6 m: 20 risers over Level 0's); its ceiling at L1 + H
+SHAFT_TOP = L1 + 2.85                     # the stairwells' walls' top (Level 1's ceiling + 0.05)
+
+
+def shaft_lanes(sh):
+    """a stairwell's lanes across y: lane D (w0, w1), the divider (w1, u0), lane U (u0, u1)"""
+    w0 = sh[2] + SHAFT_WT
+    w1 = w0 + LANE
+    u0 = w1 + SHAFT_WT
+    u1 = u0 + LANE
+    assert abs(u1 + SHAFT_WT - sh[3]) < 1e-6, sh
+    return w0, w1, u0, u1
+
+
+def shaft_old(sh):
+    """a stairwell's footprint before it was widened (lane D and its walls): the basement's (lane U is solid down
+    there) and the pre-widening layouts'"""
+    return (sh[0], sh[1], sh[2], shaft_lanes(sh)[2])
+
+
+# what hangs under the hallways' ceilings (x0, x1, y0, y1, its bottom's z; filled by build(), written to layout.json's
+# low_cm): soffits, hanging signs, the basement's pipes and strip lights. The game's stretchers (src/stretchers.js, user
+# 2026-12-10) take the headroom over a spot from it, for the pager going over them
+LOW = []
+# the static signs' lettering (meshkit.text_raw into a builder with .texts): layout.json's texts, drawn by the game;
+# and the lettering on the fixtures that move (the swinging leaves, the break room's signs), in each one's own frame:
+# layout.json's part_texts
+TEXTS = []
+PART_TEXTS = {}
+
+
+def holed_slab(mb, x0, x1, y0, y1, z0, z1, hole, mat):
+    """a door leaf with a window: a slab (Unreal's frame: x along the leaf, y through it, z up) with a through opening
+    hole = (hx0, hx1, hz0, hz1) for the glass, in one piece, every face on one 4 x 4 grid of corners (no T-junctions,
+    nothing to crack). It was four bevelled boxes round the opening, and each box's bevel left a groove down the
+    leaf's whole height either side of the window (user, 2026-12-10: "some weird lines on the doors that extend from
+    the bottom to the top of the doors with windows"). Square edges (the 3 mm bevels showed only at those seams).
+    Zero UVs: the leaves' materials are plain colours"""
+    hx0, hx1 = sorted(hole[:2])
+    hz0, hz1 = sorted(hole[2:])
+    xs, zs = (x0, hx0, hx1, x1), (z0, hz0, hz1, z1)
+    uv = [(0.0, 0.0)] * 4
+    for i in range(3):
+        for j in range(3):
+            if i == 1 and j == 1:               # the opening
+                continue
+            for y, ny in ((y0, -1), (y1, 1)):   # both faces
+                mb.face([(xs[i], y, zs[j]), (xs[i + 1], y, zs[j]), (xs[i + 1], y, zs[j + 1]), (xs[i], y, zs[j + 1])],
+                        (0, ny, 0), mat, uv)
+    for k in range(3):
+        for x, nx in ((x0, -1), (x1, 1)):       # the hinge and latch edges, split at the opening's heights
+            mb.face([(x, y0, zs[k]), (x, y1, zs[k]), (x, y1, zs[k + 1]), (x, y0, zs[k + 1])], (nx, 0, 0), mat, uv)
+        for z, nz in ((z0, -1), (z1, 1)):       # the bottom and top edges, split at its sides
+            mb.face([(xs[k], y0, z), (xs[k + 1], y0, z), (xs[k + 1], y1, z), (xs[k], y1, z)], (0, 0, nz), mat, uv)
+    for x, nx in ((hx0, 1), (hx1, -1)):         # the opening's reveals, facing into it
+        mb.face([(x, y0, hz0), (x, y1, hz0), (x, y1, hz1), (x, y0, hz1)], (nx, 0, 0), mat, uv)
+    for z, nz in ((hz0, 1), (hz1, -1)):
+        mb.face([(hx0, y0, z), (hx1, y0, z), (hx1, y1, z), (hx0, y1, z)], (0, 0, nz), mat, uv)
+
+
 # the basement: floor 3.6 m down, the slab's soffit at -0.4 (Level 0's floor is 0.4 m thick)
 BF, BC = -3.6, -0.4
 B_REGION = (-44.4, 62.4, -50.4, 56.4)     # 106.8 m square (Level 0: 96)
@@ -335,6 +416,32 @@ HALLS = lattice(REGION, LAT_X, LAT_Y, CORE_HALLS, [grow(sh, 0.9) for sh in SHAFT
 B_HALLS = lattice(B_REGION, B_LAT_X, B_LAT_Y, B_CORE, [grow(sh, 0.9) for sh in SHAFTS] + [grow(WING, 0.6)], LOOPS,
                   SEED + 41)
 
+# Level 1, upstairs (user, 2026-12-09: "add another level on top of the existing ones"; then "theme the new floor being
+# created to look like a psych ward"): over Level 0's REGION, floor L1, ceiling L1 + H. Its own maze: two core hallways
+# from the stairwells' lane-U doorways (in their end walls, heading +x), a lattice on its own centre lines and seed
+# (nothing within 0.9 m of a stairwell), one maze joining both. A hospital psychiatric unit: two-tone sea-green and
+# cream walls (PaintGreen), worn checkerboard vinyl (VCTChecker), steel ward doors with observation windows (SM_WardLeaf),
+# nothing to tie anything to (no crash rails, sanitisers, sconces or hanging signs: flat signs on the walls), wire cages
+# over the lights, convex mirrors at the corners, CCTV domes, a secure door at each stairwell
+L1_CORE = [(21.6, 26.4, 15.0, 17.4),       # from D's stairwell's lane-U doorway east (centred on the lane, y 16.2)
+           (31.8, 36.0, -0.3, 2.1)]        # from A's (y 0.9)
+L1_LAT_X = [-34.8, -21.6, -9.6, 3.0, 13.2, 25.2, 34.8, 45.0, 54.6]
+L1_LAT_Y = [-46.2, -33.6, -22.8, -10.8, 0.9, 16.2, 27.0, 37.2, 46.2]
+L1_HALLS = lattice(REGION, L1_LAT_X, L1_LAT_Y, L1_CORE, [grow(sh, 0.9) for sh in SHAFTS], LOOPS, SEED + 42)
+CHECKER_M = 4 * 0.3048                    # the checkerboard vinyl's texture repeat: 4 x 4 tiles of 12 in
+L1_LIGHTS_ON = [(23.4, 16.2), (33.6, 0.9)]          # the domes just past each lane-U doorway
+L1_RANDOM_ON, L1_RANDOM_FLICKER = 50, 16  # more of each upstairs (see light_states)
+# its flat wall signs (user: "signs go flat on the walls"): (text, plate, lettering), dealt out along the hallways
+L1_SIGNS = [("WARD 6 · PSYCHIATRIC UNIT", "SignBlue", "SignTextFlat"), ("DAY ROOM", "SignBlue", "SignTextFlat"),
+            ("SECLUSION", "SignBlue", "SignTextFlat"), ("NURSES' STATION", "SignBlue", "SignTextFlat"),
+            ("STAIRS", "SignBlue", "SignTextFlat"), ("HYDROTHERAPY", "SignBlue", "SignTextFlat"),
+            ("VISITING HOURS 2-4 PM", "SignBlue", "SignTextFlat"), ("QUIET ROOM", "SignBlue", "SignTextFlat"),
+            ("ELOPEMENT RISK · KEEP DOORS CLOSED", "SignYellow", "SignBlack"),
+            ("WARD 7 · PSYCHIATRIC UNIT", "SignBlue", "SignTextFlat"), ("MEDICATION ROOM", "SignBlue", "SignTextFlat"),
+            ("STAIRS", "SignBlue", "SignTextFlat"), ("ACTIVITY ROOM", "SignBlue", "SignTextFlat"),
+            ("PATIENTS MUST BE ESCORTED BEYOND THIS POINT", "SignRed", "SignTextFlat"),
+            ("OBSERVATION", "SignBlue", "SignTextFlat"), ("CONSULTATION", "SignBlue", "SignTextFlat")]
+
 
 def hall_grid():
     """Level 0: 0 solid, 1 hallway, 2 a stairwell's inside (behind its 0.3 m front wall)"""
@@ -343,10 +450,15 @@ def hall_grid():
                 [(2, (sh[0] + W, sh[1] - W, sh[2] + W, sh[3] - W)) for sh in SHAFTS])
 
 
+def l1_grid():
+    """Level 1: 0 solid, 1 hallway (the stairwells are solid: lane U's doorway is an opening in a wall run)"""
+    return grid(REGION, [(1, h) for h in L1_HALLS])
+
+
 def b_grid():
-    """the basement: 0 solid, 1 hallway, 2 a stairwell (its whole footprint: its walls are their own boxes), 3 the
-    pool wing (it builds its own faces)"""
-    return grid(B_REGION, [(1, h) for h in B_HALLS] + [(2, sh) for sh in SHAFTS] + [(3, WING)])
+    """the basement: 0 solid, 1 hallway, 2 a stairwell (its footprint before the widening: lane U is solid down
+    here; SM_Shafts builds its faces), 3 the pool wing (it builds its own faces)"""
+    return grid(B_REGION, [(1, h) for h in B_HALLS] + [(2, shaft_old(sh)) for sh in SHAFTS] + [(3, WING)])
 
 
 def wing(x, y):
@@ -458,10 +570,11 @@ def cell_strips(g, X, Y, kinds, pad=0.0):
     return out
 
 
-def domes():
-    """ceiling lights down the middle of each hallway, every DOME_STEP, none doubled at a junction"""
+def domes(halls=None):
+    """ceiling lights down the middle of each hallway (Level 0's, or these), every DOME_STEP, none doubled at a
+    junction"""
     out = []
-    for a, b, c, d in HALLS:
+    for a, b, c, d in (HALLS if halls is None else halls):
         along_x = (b - a) >= (d - c)
         lo, hi = (a, b) if along_x else (c, d)
         mid = (c + d) / 2 if along_x else (a + b) / 2
@@ -477,14 +590,16 @@ def domes():
 def nav_rects():
     """the walkable floor as rectangles (x0, x1, y0, y1, the floor's z at x0, at x1), for the game's pager to find its
     way along (user, 2026-12-08: it chases the player): Level 0's hallways, the basement's, the pool wing's corridors,
-    rooms and doors (over its pools too: it hovers), and each stairwell: its exit door's opening, the landing, the
-    flight (a ramp down along x), the foot, the doorway into the basement. The game joins two that touch or overlap at
-    the same height (src/pager.js)"""
+    rooms and doors (over its pools too: it hovers), and each stairwell: its exit door's opening, the landing, lane D's
+    flight (a ramp down along x), the foot, the doorway into the basement; then Level 1's hallways and each lane U
+    (Level 0's landing over the divider's gap and lane U, the flight up, the landing at Level 1, the doorway). The game
+    joins two that touch or overlap at the same height (src/pager.js)"""
     out = [(a, b, c, d, 0.0, 0.0) for a, b, c, d in HALLS]
     out += [(a, b, c, d, BF, BF) for a, b, c, d in B_HALLS + WING_OPEN + WING_DOORS]
     W = SHAFT_WT
-    for sx0, sx1, sy0, sy1 in SHAFTS:
-        w0, w1 = sy0 + W, sy1 - W
+    for sh in SHAFTS:
+        sx0, sx1 = sh[:2]
+        w0, w1, u0, u1 = shaft_lanes(sh)
         c = (w0 + w1) / 2
         x_top = sx0 + W + LANDING                   # the first riser (as the stairs' build)
         x_foot = x_top + (RISERS - 1) * RUN         # the foot of the last
@@ -493,6 +608,19 @@ def nav_rects():
                 (x_top, x_foot, w0, w1, 0.0, BF),
                 (x_foot, sx1 - W, w0, w1, BF, BF),
                 (sx1 - W, sx1, c - 0.5, c + 0.5, BF, BF)]
+    # Level 1 (after the rest, which keep their places): its hallways; each stairwell's lane U: Level 0's landing over
+    # the divider's gap and lane U, the flight up (a ramp along x), the landing at Level 1, the doorway into Level 1
+    out += [(a, b, c, d, L1, L1) for a, b, c, d in L1_HALLS]
+    for sh in SHAFTS:
+        sx0, sx1 = sh[:2]
+        w0, w1, u0, u1 = shaft_lanes(sh)
+        cu = (u0 + u1) / 2
+        x_top = sx0 + W + LANDING
+        x_foot = x_top + (RISERS - 1) * RUN
+        out += [(sx0 + W, x_top, w1, u1, 0.0, 0.0),
+                (x_top, x_foot, u0, u1, 0.0, L1),
+                (x_foot, sx1 - W, u0, u1, L1, L1),
+                (sx1 - W, sx1, cu - 0.5, cu + 0.5, L1, L1)]
     return out
 
 
@@ -572,8 +700,53 @@ def b_strips():
     return out
 
 
-def light_states(level0, basement, pool):
-    """[(kind, x, y, z, state, phase)]: the chosen ones, a few at random, the rest off"""
+def choose_lights(every, state, lo, hi, n_on, n_fl, keep_out, kind, rng, name=None):
+    """turn on n_on and set n_fl flickering of every[lo:hi] (kind, x, y, z) that are still off (none in keep_out):
+    first enough to light every hallway (REACH), then spread out (SPREAD), then any"""
+    spare = [i for i in range(lo, hi) if state[i] == "off" and not (keep_out and overlaps(
+        (every[i][1], every[i][1], every[i][2], every[i][2]), keep_out))]
+    rng.shuffle(spare)
+    chosen = []
+    if kind in REACH:
+        # first, enough to light every hallway: each fixture within REACH of a lit one on its own line (the same
+        # hallway: a light down a parallel one, behind a wall, doesn't count), greedily, the one that lights the
+        # most still-dark fixtures first (ties at random)
+        R = REACH[kind]
+
+        def sees(i, j):
+            dx, dy = abs(every[i][1] - every[j][1]), abs(every[i][2] - every[j][2])
+            return (dy < 0.2 and dx <= R) or (dx < 0.2 and dy <= R)
+        reach = {i: {j for j in range(lo, hi) if sees(i, j)} for i in range(lo, hi)}
+        dark = set(range(lo, hi))
+        for i in range(lo, hi):
+            if state[i] != "off":
+                dark -= reach[i]
+        while dark and len(chosen) < n_on + n_fl:
+            best = max((i for i in spare if i not in chosen), key=lambda i: len(reach[i] & dark), default=None)
+            if best is None or not reach[best] & dark:
+                break
+            chosen.append(best)
+            dark -= reach[best]
+        print("LEVEL| %s: %d lit to light every hallway, %d fixtures still dark" % (name or kind, len(chosen), len(dark)))
+    # then (any left to choose) spread out: each at least SPREAD from the lit ones (then, if that runs out, anywhere)
+    lit_pts = [every[i] for i in range(lo, hi) if state[i] != "off" or i in chosen]
+    for i in spare:
+        if len(chosen) == n_on + n_fl:
+            break
+        if i not in chosen and all(math.hypot(every[i][1] - q[1], every[i][2] - q[2]) >= SPREAD[kind] for q in lit_pts):
+            chosen.append(i)
+            lit_pts.append(every[i])
+    chosen += [i for i in spare if i not in chosen][:n_on + n_fl - len(chosen)]
+    for i in chosen[:n_on]:
+        state[i] = "on"
+    for i in chosen[n_on:]:
+        state[i] = "flicker"
+
+
+def light_states(level0, basement, pool, upstairs=()):
+    """[(kind, x, y, z, state, phase, yaw)]: the chosen ones, a few at random, the rest off. upstairs: Level 1's domes
+    [(x, y, state or None)] (a state given is kept), chosen after the rest with their own draws (so the floors below
+    keep theirs) and listed last"""
     rng = random.Random(SEED + 2)
     every = [("dome", x, y, H) for x, y in level0] + [("strip", x, y, STRIP_Z) for x, y, _ in basement] + \
             [("troffer", x, y, POOL_H) for x, y in pool]
@@ -591,45 +764,17 @@ def light_states(level0, basement, pool):
     for lo, hi, n_on, n_fl, keep_out, kind in ((0, n0, RANDOM_ON, RANDOM_FLICKER, HERO_ZONE, "dome"),
                                                (n0, n1, B_RANDOM_ON, B_RANDOM_FLICKER, STAIR_EXITS[0], "strip"),
                                                (n1, len(every), POOL_ON, POOL_FLICKER, None, "troffer")):
-        spare = [i for i in range(lo, hi) if state[i] == "off" and not (keep_out and overlaps(
-            (every[i][1], every[i][1], every[i][2], every[i][2]), keep_out))]
-        rng.shuffle(spare)
-        chosen = []
-        if kind in REACH:
-            # first, enough to light every hallway: each fixture within REACH of a lit one on its own line (the same
-            # hallway: a light down a parallel one, behind a wall, doesn't count), greedily, the one that lights the
-            # most still-dark fixtures first (ties at random)
-            R = REACH[kind]
-
-            def sees(i, j):
-                dx, dy = abs(every[i][1] - every[j][1]), abs(every[i][2] - every[j][2])
-                return (dy < 0.2 and dx <= R) or (dx < 0.2 and dy <= R)
-            reach = {i: {j for j in range(lo, hi) if sees(i, j)} for i in range(lo, hi)}
-            dark = set(range(lo, hi))
-            for i in range(lo, hi):
-                if state[i] != "off":
-                    dark -= reach[i]
-            while dark and len(chosen) < n_on + n_fl:
-                best = max((i for i in spare if i not in chosen), key=lambda i: len(reach[i] & dark), default=None)
-                if best is None or not reach[best] & dark:
-                    break
-                chosen.append(best)
-                dark -= reach[best]
-            print("LEVEL| %s: %d lit to light every hallway, %d fixtures still dark" % (kind, len(chosen), len(dark)))
-        # then (any left to choose) spread out: each at least SPREAD from the lit ones (then, if that runs out, anywhere)
-        lit_pts = [every[i] for i in range(lo, hi) if state[i] != "off" or i in chosen]
-        for i in spare:
-            if len(chosen) == n_on + n_fl:
-                break
-            if i not in chosen and all(math.hypot(every[i][1] - q[1], every[i][2] - q[2]) >= SPREAD[kind] for q in lit_pts):
-                chosen.append(i)
-                lit_pts.append(every[i])
-        chosen += [i for i in spare if i not in chosen][:n_on + n_fl - len(chosen)]
-        for i in chosen[:n_on]:
-            state[i] = "on"
-        for i in chosen[n_on:]:
-            state[i] = "flicker"
-    return [(k, x, y, z, st, round(rng.random(), 3), yw) for (k, x, y, z), st, yw in zip(every, state, yaws)]
+        choose_lights(every, state, lo, hi, n_on, n_fl, keep_out, kind, rng)
+    out = [(k, x, y, z, st, round(rng.random(), 3), yw) for (k, x, y, z), st, yw in zip(every, state, yaws)]
+    # Level 1's
+    rng = random.Random(SEED + 62)
+    every = [("dome", x, y, L1 + H) for x, y, _ in upstairs]
+    state = [st or "off" for _, _, st in upstairs]
+    for p in L1_LIGHTS_ON:
+        state[min(range(len(every)), key=lambda i: math.hypot(every[i][1] - p[0], every[i][2] - p[1]))] = "on"
+    choose_lights(every, state, 0, len(every), L1_RANDOM_ON, L1_RANDOM_FLICKER, None, "dome", rng, "Level 1's domes")
+    out += [(k, x, y, z, st, round(rng.random(), 3), 0) for (k, x, y, z), st in zip(every, state)]
+    return out
 
 
 # ---------------------------------------------------------------- textures
@@ -816,41 +961,84 @@ def vct(n=1024):
     save_png("T_VCT_C", col)
 
 
+def vct_checker(n=1024):
+    """Level 1's floor (the psych ward): 12 in (305 mm) vinyl composition tiles in a checkerboard, dull cream and a
+    faded green-grey, worn and waxed: each tile a little off in tone, speckled chips, the wax yellowed in a soft cloud,
+    black heel scuffs (wrapped round the repeat), the tight joints a touch dark; CHECKER_M square (4 x 4 tiles)"""
+    rng = np.random.default_rng(14)
+    M = CHECKER_M
+    px = M / n
+    idx = (np.arange(n) + 0.5) * px
+    u, v = idx[None, :] * np.ones((n, 1)), idx[:, None] * np.ones((1, n))
+    T = M / 4
+    iu, iv = (u // T).astype(int), (v // T).astype(int)
+    green = ((iu + iv) % 2)[..., None]
+    cream, sage = np.array((0.74, 0.70, 0.58)), np.array((0.30, 0.35, 0.31))
+    col = cream * (1 - green) + sage * green
+    tone = rng.uniform(-0.05, 0.05, (4, 4))[iv, iu][..., None]
+    chips = (rng.random((n, n)) > 0.9)[..., None] * rng.uniform(-0.14, 0.1, (n, n))[..., None]
+    mott = periodic_noise(n, 12, rng)[..., None]
+    col = col * (1 + tone + chips + 0.03 * mott)
+    # the wax yellowed and gone grey in a soft cloud
+    cloud = np.clip(periodic_noise(n, 110, rng) * 0.5 + 0.5, 0, 1)[..., None]
+    col = col * (1 - 0.12 * cloud) + 0.12 * cloud * col * np.array((1.02, 0.94, 0.7))
+    col = col * (1 - 0.06 * np.clip(periodic_noise(n, 40, rng), 0, None))[..., None]
+    # black heel scuffs: short strokes, a few long faint drags
+    dark = np.zeros((n, n))
+    for k in range(55):
+        cx, cy = rng.uniform(0, M, 2)
+        ang = rng.uniform(0, math.pi)
+        ln = rng.uniform(0.015, 0.06) if k < 40 else rng.uniform(0.15, 0.4)
+        w = rng.uniform(0.0008, 0.002) if k < 40 else rng.uniform(0.002, 0.006)
+        a = rng.uniform(0.12, 0.35) if k < 40 else rng.uniform(0.05, 0.1)
+        dx = (u - cx + M / 2) % M - M / 2                   # on the torus, so the repeat tiles
+        dy = (v - cy + M / 2) % M - M / 2
+        hx, hy = math.cos(ang) * ln / 2, math.sin(ang) * ln / 2
+        d = seg_dist(dx, dy, -hx, -hy, hx, hy)
+        dark = np.maximum(dark, a * smooth(d, w, px))
+    col = col * (1 - dark[..., None]) + 0.03 * dark[..., None]
+    fu, fv = np.mod(u, T), np.mod(v, T)
+    edge = np.minimum(np.minimum(fu, T - fu), np.minimum(fv, T - fv))
+    col = col * (1 - 0.3 * np.clip((0.0009 - edge) / px + 0.5, 0, 1))[..., None]
+    save_png("T_VCTChecker_C", col)
+
+
 # ---------------------------------------------------------------- the set
 def build():
     g, X, Y = hall_grid()
     runs = wall_runs(g, X, Y)
     bg, BX, BY = b_grid()
     b_runs = wall_runs(bg, BX, BY)
+    g1, X1, Y1 = l1_grid()
+    runs1 = wall_runs(g1, X1, Y1)
     dome_lights = domes()
+    dome_lights1 = domes(L1_HALLS)
     wing = Wing()
     pool_lights = wing.troffers()
     strip_lights = b_strips()
+    LOW.clear()
+    # (a strip light: its housing 1.28 m long along its hallway, its tubes 3.3 cm under it; a square round it, either way)
+    LOW.extend((x_ - 0.66, x_ + 0.66, y_ - 0.66, y_ + 0.66, STRIP_Z - 0.07 - 0.035) for x_, y_, *_ in strip_lights)
     rng = random.Random(SEED + 1)
     locked = []           # every door that doesn't open: (centre on the wall at its floor, facing, width, kind, door id)
     SW = SHAFT_WT
-    # the stairwells' walls (x0, x1, y0, y1, z0, z1): painted above Level 0's floor, bare concrete below it; and
-    # their exit doors: the hallway run each opens off, the leaf's span and the opening in the front wall
-    shaft_walls, stair_doors = [], []
+    # the stairwells' exit doors (Level 0, lane D): the hallway run each opens off, the leaf's span and the opening in
+    # the front wall; lane U's doorways (Level 1): the run each opens off at the end wall, the opening (no door)
+    stair_doors, l1_doors = [], []
     for sh in SHAFTS:
-        sx0, sx1, sy0, sy1 = sh
-        w0, w1 = sy0 + SW, sy1 - SW
+        sx0, sx1 = sh[:2]
+        w0, w1, u0, u1 = shaft_lanes(sh)
         c = (w0 + w1) / 2
         run = next(r for r in runs if r[0] == "x" and abs(r[1] - sx0) < 1e-3 and r[4] == -1 and
                    r[2] <= w0 + 1e-3 and w1 <= r[3] + 1e-3)
         o0, o1 = c - EXIT_W / 2 - 0.005, c + EXIT_W / 2 + 0.005
         stair_doors.append(dict(shaft=sh, run=run, d0=c - EXIT_W / 2, d1=c + EXIT_W / 2, open=(o0, o1)))
-        shaft_walls += [(sx0, sx1, sy0, w0, BF, H + 0.05), (sx0, sx1, w1, sy1, BF, H + 0.05),
-                        (sx1 - SW, sx1, w0, w1, BF + STAIR_DOOR_H, H + 0.05),            # its end, over the doorway
-                        (sx1 - SW, sx1, w0, c - 0.5, BF, BF + STAIR_DOOR_H), (sx1 - SW, sx1, c + 0.5, w1, BF, BF + STAIR_DOOR_H),
-                        (sx0, sx0 + SW, w0, w1, BF, 0.0),                                # under its front
-                        (sx0, sx0 + SW, w0, o0, 0.0, H + 0.05), (sx0, sx0 + SW, o1, w1, 0.0, H + 0.05),
-                        (sx0, sx0 + SW, o0, o1, DOOR_H + 0.005, H + 0.05)]               # its front, round the door
+        cu = (u0 + u1) / 2
+        run = next(r for r in runs1 if r[0] == "x" and abs(r[1] - sx1) < 1e-3 and r[4] == 1 and
+                   r[2] <= cu - 0.5 + 1e-3 and cu + 0.5 <= r[3] + 1e-3)
+        l1_doors.append(dict(shaft=sh, run=run, d0=cu - 0.5, d1=cu + 0.5, open=(cu - 0.5, cu + 0.5)))
     door_runs = {id(sd["run"]): sd for sd in stair_doors}
-
-    def split(w, lo, hi):
-        a, b = max(w[4], lo), min(w[5], hi)
-        return (w[0], w[1], w[2], w[3], a, b) if b > a else None
+    l1_door_runs = {id(sd["run"]): sd for sd in l1_doors}
 
     def place(run, t0, t1, o0, o1, z0, z1):
         """a box in a wall run's frame: t along it, o out from its face, z up -> Unreal's (x0, x1, y0, y1, z0, z1)"""
@@ -885,41 +1073,48 @@ def build():
         pts = [o + rx * u + ry * v for u in box[:2] for v in box[2:]]
         return (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
 
-    def room_fits(dd, gr, region):              # on either floor: its grid (0 solid) and region
+    def room_fits(dd, gr, region, shafts):      # on any floor: its grid (0 solid), region, the stairwells there
         bx = room_box(dd, BR_CLEAR)
         i0, i1 = math.floor((bx[0] - region[0]) / CS + 1e-6) + 1, math.ceil((bx[1] - region[0]) / CS - 1e-6) + 1
         j0, j1 = math.floor((bx[2] - region[2]) / CS + 1e-6) + 1, math.ceil((bx[3] - region[2]) / CS - 1e-6) + 1
         if i0 < 1 or j0 < 1 or i1 > gr.shape[0] - 1 or j1 > gr.shape[1] - 1:
             return False
-        return not gr[i0:i1, j0:j1].any() and not any(overlaps(bx, grow(sh, 0.3)) for sh in SHAFTS)
+        return not gr[i0:i1, j0:j1].any() and not any(overlaps(bx, grow(sh, 0.3)) for sh in shafts)
 
     # the directory board's wall run (hallway A's -y wall at the start): no door in front of it, nor a print
     board_run = next(r for r in runs if r[0] == "y" and abs(r[1] - BOARD["wall"]) < 1e-3 and r[4] == 1 and
                      r[2] < BOARD["x"] < r[3])
     board_span = (BOARD["x"] - BOARD["w"] / 2, BOARD["x"] + BOARD["w"] / 2)
 
-    rngp = random.Random(SEED + 21)
-    room_doors, doors_on = [], {}
-    for run in runs:
-        axis, at, a, b, n = run
-        L = b - a
-        if id(run) in door_runs or not (L >= 5.0 or 2.3 < L < 2.5):
-            continue
-        fwd = (n == -1) == (axis == "x")
-        t = a + rngp.uniform(1.2, 3.0) if L >= 5.0 else (a + b) / 2 - DOOR_W / 2
-        while t + DOOR_W < b - (1.2 if L >= 5.0 else 0.0):
-            d0, d1 = t, t + DOOR_W
-            hinge_t, latch_t = (d0, d1) if fwd else (d1, d0)
-            pt = d1 + 0.12 if fwd else d0 - 0.32
-            dd = dict(id=len(room_doors), kind="patient", floor=0.0, run=run, d0=d0, d1=d1,
-                      plaque=a + 0.3 < pt and pt + 0.2 < b - 0.3,
-                      hinge=at_t(run, hinge_t, 0.0, 0.0), y_axis=[float(v) for v in facing(run)],
-                      x_axis=[float(v) * (1 if latch_t > hinge_t else -1) for v in tdir(run)])
-            dd["candidate"] = bool(dd["plaque"] and room_fits(dd, g, REGION))
-            if not (run is board_run and d0 - 0.6 < board_span[1] and board_span[0] < d1 + 0.6):
-                room_doors.append(dd)
-                doors_on.setdefault(id(run), []).append(dd)
-            t = d1 + rngp.uniform(4.0, 7.5) if L >= 5.0 else b
+    def plan_doors(runs_, skip, kind, z0, gr, rng_, board=None, reserve=()):
+        """a storey's rooms' doors: along every run of 5 m or more, every 4-7.5 m, one in the middle of a dead end
+        (not on the runs in skip, nor in front of the board, nor over a reserved span); room_doors entries, and by run"""
+        doors_on_ = {}
+        for run in runs_:
+            axis, at, a, b, n = run
+            L = b - a
+            if id(run) in skip or not (L >= 5.0 or 2.3 < L < 2.5):
+                continue
+            fwd = (n == -1) == (axis == "x")
+            t = a + rng_.uniform(1.2, 3.0) if L >= 5.0 else (a + b) / 2 - DOOR_W / 2
+            while t + DOOR_W < b - (1.2 if L >= 5.0 else 0.0):
+                d0, d1 = t, t + DOOR_W
+                hinge_t, latch_t = (d0, d1) if fwd else (d1, d0)
+                pt = d1 + 0.12 if fwd else d0 - 0.32
+                dd = dict(id=len(room_doors), kind=kind, floor=z0, run=run, d0=d0, d1=d1,
+                          plaque=a + 0.3 < pt and pt + 0.2 < b - 0.3,
+                          hinge=at_t(run, hinge_t, 0.0, z0), y_axis=[float(v) for v in facing(run)],
+                          x_axis=[float(v) * (1 if latch_t > hinge_t else -1) for v in tdir(run)])
+                dd["candidate"] = bool(dd["plaque"] and room_fits(dd, gr, REGION, SHAFTS))
+                if not (board and run is board[0] and d0 - 0.6 < board[1][1] and board[1][0] < d1 + 0.6) and \
+                        not any(r_ is run and d0 - 0.3 < s1 and s0 < d1 + 0.5 for r_, s0, s1 in reserve):
+                    room_doors.append(dd)
+                    doors_on_.setdefault(id(run), []).append(dd)
+                t = d1 + rng_.uniform(4.0, 7.5) if L >= 5.0 else b
+        return doors_on_
+
+    room_doors = []
+    doors_on = plan_doors(runs, door_runs, "patient", 0.0, g, random.Random(SEED + 21), (board_run, board_span))
 
     # the basement's utility doors (planned here too: the break room can be behind one, user 2026-12-08): along every
     # long run, every 6-11 m, one in the middle of a dead end; a label each (B_ROOMS, in a shuffled turn). A candidate
@@ -943,7 +1138,7 @@ def build():
                       label=labels[nb % len(labels)],
                       hinge=at_t(run, hinge_t, 0.0, BF), y_axis=[float(v) for v in facing(run)],
                       x_axis=[float(v) * (1 if latch_t > hinge_t else -1) for v in tdir(run)])
-            dd["candidate"] = bool(room_fits(dd, bg, B_REGION))
+            dd["candidate"] = bool(room_fits(dd, bg, B_REGION, [shaft_old(sh) for sh in SHAFTS]))
             room_doors.append(dd)
             b_doors_on.setdefault(id(run), []).append(dd)
             nb += 1
@@ -952,83 +1147,104 @@ def build():
             t = t + B_DOOR_W + rngb.uniform(6.0, 11.0) if L >= 5.0 else b
     door_stats = (number_doors([d for d in room_doors if d["kind"] == "patient"], HALLS, "H"),
                   number_doors([d for d in room_doors if d["kind"] == "utility"], B_HALLS, "B"))
-    for fl, st in zip("HB", door_stats):
+    # Level 1's ward doors (after the floors below', which keep their ids and draws). None on lane U's doorways' runs,
+    # nor on the first 3 m of the walls either side of a doorway (its signs)
+    l1_reserve = [(r, r[2], r[2] + 3.0) for r in runs1 for sd in l1_doors
+                  if r[0] == "y" and abs(r[2] - sd["shaft"][1]) < 1e-3 and abs(r[1] - (sd["d0"] + sd["d1"]) / 2) < 1.3]
+    doors_on1 = plan_doors(runs1, l1_door_runs, "ward", L1, g1, random.Random(SEED + 51), reserve=l1_reserve)
+    door_stats += (number_doors([d for d in room_doors if d["kind"] == "ward"], L1_HALLS, "U"),)
+    for fl, st in zip("HBU", door_stats):
         print("LEVEL| %s doors by wing (doors / highest number): %s; %d can hold the break room" % (
             fl, "  ".join("%d: %d/%d" % (w_, c, m) for w_, (c, m) in sorted(st.items())),
             sum(d["candidate"] for d in room_doors if d["number"][0] == fl)))
-    openings = {}                               # the exit doors' and the candidates' openings, by run
+    openings = {}                               # the doors' and the candidates' openings, by run: (t0, t1, head)
     for sd in stair_doors:
-        openings.setdefault(id(sd["run"]), []).append(sd["open"])
+        openings.setdefault(id(sd["run"]), []).append(sd["open"] + (DOOR_H + 0.005,))
+    for sd in l1_doors:
+        openings.setdefault(id(sd["run"]), []).append(sd["open"] + (STAIR_DOOR_H,))
     for dd in room_doors:                       # (the basement's too, keyed by their runs: SM_Basement's walls)
         if dd["candidate"]:
-            openings.setdefault(id(dd["run"]), []).append((dd["d0"], dd["d1"]))
+            openings.setdefault(id(dd["run"]), []).append(
+                (dd["d0"], dd["d1"], (B_DOOR_H if dd["kind"] == "utility" else DOOR_H) + 0.005))
 
-    # ---- walls: the hallway runs (with their doors' openings), the stairwell's walls above the floor
-    mb = MB(["Paint"])
-    for run in runs:
-        axis, at, a, b, n = run
-        segs, cur = [], a
-        for o0, o1 in sorted(openings.get(id(run), [])):
-            segs += [(cur, o0, 0.0, H), (o0, o1, DOOR_H + 0.005, H)]
-            cur = o1
-        segs.append((cur, b, 0.0, H))
-        for t0, t1, z0_, z1_ in segs:
-            pts = [at_t(run, t0, 0, z0_), at_t(run, t1, 0, z0_), at_t(run, t1, 0, z1_), at_t(run, t0, 0, z1_)]
-            mb.face(pts, facing(run), "Paint", [(p[1 if axis == "x" else 0] / PAINT_M, p[2] / PAINT_M) for p in pts])
-    for w in shaft_walls:
-        w = split(w, 0.0, 99)
-        if w:                                   # (their ends at the hallway are the hallway's own wall runs)
-            mb.box(*w, "Paint", lambda p, n: ((p[1] if abs(n[0]) > 0.5 else p[0]) / PAINT_M, p[2] / PAINT_M),
-                   skip=("top", "bottom", "x0"))
-    obs = [mb.build("SM_Walls")]
+    # ---- a storey's walls: its hallway runs (with their doors' openings), painted (the stairwells: SM_Shafts)
+    def walls(runs_, z0, mat, name):
+        mb = MB([mat])
+        for run in runs_:
+            axis, at, a, b, n = run
+            segs, cur = [], a
+            for o0, o1, hd in sorted(openings.get(id(run), [])):
+                segs += [(cur, o0, z0, z0 + H), (o0, o1, z0 + hd, z0 + H)]
+                cur = o1
+            segs.append((cur, b, z0, z0 + H))
+            for t0, t1, z0_, z1_ in segs:
+                pts = [at_t(run, t0, 0, z0_), at_t(run, t1, 0, z0_), at_t(run, t1, 0, z1_), at_t(run, t0, 0, z1_)]
+                mb.face(pts, facing(run), mat, [(p[1 if axis == "x" else 0] / PAINT_M, p[2] / PAINT_M) for p in pts])
+        return mb.build(name)
 
-    # ---- floor: glazed porcelain on the hallway cells (none over the stairwell)
-    mb = MB(["FloorTile"])
-    for x0_, x1_, y0_, y1_ in cell_strips(g, X, Y, (1,), PAD_SEAM):
-        pts = [(x0_, y0_, 0.0), (x1_, y0_, 0.0), (x1_, y1_, 0.0), (x0_, y1_, 0.0)]
-        mb.face(pts, (0, 0, 1), "FloorTile", [(p[0] / FLOOR_M, p[1] / FLOOR_M) for p in pts])
-    obs.append(mb.build("SM_Floor"))
+    # ---- a storey's floor on its hallway cells (none over the stairwells)
+    def floor(gr, X_, Y_, z0, mat, m, name):
+        mb = MB([mat])
+        for x0_, x1_, y0_, y1_ in cell_strips(gr, X_, Y_, (1,), PAD_SEAM):
+            pts = [(x0_, y0_, z0), (x1_, y0_, z0), (x1_, y1_, z0), (x0_, y1_, z0)]
+            mb.face(pts, (0, 0, 1), mat, [(p[0] / m, p[1] / m) for p in pts])
+        return mb.build(name)
 
-    # ---- ceiling: flat plaster over the hallways and the stairwell, access hatches' seams in it (SM_Ceiling);
-    # soffits boxing in services across the hallways now and then and over the hero hallway's end like the
-    # reference's, grilles, smoke detectors and sprinklers (in SM_Trim, below)
-    mb = MB(["Plaster", "VentSlot"])
-    for x0_, x1_, y0_, y1_ in cell_strips(g, X, Y, (1, 2), PAD_SEAM):
-        pts = [(x0_, y0_, H), (x1_, y0_, H), (x1_, y1_, H), (x0_, y1_, H)]
-        mb.face(pts, (0, 0, -1), "Plaster", [(p[0], p[1]) for p in pts])
-    soffits = []
-    for a, b, c, d in HALLS:
-        along_x = (b - a) >= (d - c)
-        lo, hi = (a, b) if along_x else (c, d)
-        t = lo + 9.0                           # (7.5 hung one right over the hero camera)
-        while t < hi - 3.0:
-            r = (t, t + 0.6, c, d) if along_x else (a, b, t, t + 0.6)
-            clear = not any(overlaps(r, h_, 0.3) for h_ in HALLS if h_ != (a, b, c, d))
-            far_from_pager = math.hypot((r[0] + r[1]) / 2 - PAGER_AT[0], (r[2] + r[3]) / 2 - PAGER_AT[1]) > 3.0
-            if clear and far_from_pager:
-                soffits.append((r[0], r[1], r[2], r[3], H - 0.35, H + 0.02))
-            t += 9.6
-    e = HALLS[0][1]                              # the hero hallway's end: soffits in both top corners
-    soffits += [(e - 1.5, e + 0.02, -1.22, -0.75, H - 0.5, H + 0.02), (e - 1.5, e + 0.02, 0.75, 1.22, H - 0.5, H + 0.02)]
-    covered = lambda p: any(sf[0] - 0.4 < p[0] < sf[1] + 0.4 and sf[2] - 0.4 < p[1] < sf[3] + 0.4  # noqa: E731
-                            for sf in soffits)
-    dome_lights = [p for p in dome_lights if not covered(p)]
-    dome_lights += [(round(sh[0] + SHAFT_WT + 0.45, 3), round((sh[2] + sh[3]) / 2, 3)) for sh in SHAFTS]  # over each landing
-    hatches = []
-    for k, (a, b, c, d) in enumerate(HALLS):    # an access hatch now and then: its seams, a little sunk
-        along_x = (b - a) >= (d - c)
-        t = (a if along_x else c) + 5.4 + 1.7 * k
-        while t < (b if along_x else d) - 2.0:
-            cx_, cy_ = (t, (c + d) / 2 + 0.55) if along_x else ((a + b) / 2 + 0.55, t)
-            if not covered((cx_, cy_)) and all(math.hypot(cx_ - q[0], cy_ - q[1]) > 0.9 for q in dome_lights):
-                hatches.append((cx_, cy_))
-                for (u0, u1, v0, v1) in ((-0.3, 0.3, -0.3, -0.297), (-0.3, 0.3, 0.297, 0.3),
-                                         (-0.3, -0.297, -0.3, 0.3), (0.297, 0.3, -0.3, 0.3)):
-                    mb.face([(cx_ + u0, cy_ + v0, H - 0.0005), (cx_ + u1, cy_ + v0, H - 0.0005),
-                             (cx_ + u1, cy_ + v1, H - 0.0005), (cx_ + u0, cy_ + v1, H - 0.0005)], (0, 0, -1),
-                            "VentSlot", [(0, 0)] * 4)
-            t += 14.4
-    obs.append(mb.build("SM_Ceiling"))
+    # ---- a storey's ceiling: flat plaster over the hallways, access hatches' seams in it; and where its soffits go
+    # (boxing in services across the hallways now and then, and on Level 0 over the hero hallway's end like the
+    # reference's; built in its trim, with the grilles, smoke detectors and sprinklers) and its lights (none under a
+    # soffit; on Level 0, one over each stairwell's landing)
+    def ceiling(gr, X_, Y_, halls, z0, lights, name, level0=False):
+        Hc = z0 + H
+        mb = MB(["Plaster", "VentSlot"])
+        for x0_, x1_, y0_, y1_ in cell_strips(gr, X_, Y_, (1,), PAD_SEAM):
+            pts = [(x0_, y0_, Hc), (x1_, y0_, Hc), (x1_, y1_, Hc), (x0_, y1_, Hc)]
+            mb.face(pts, (0, 0, -1), "Plaster", [(p[0], p[1]) for p in pts])
+        soffits = []
+        for a, b, c, d in halls:
+            along_x = (b - a) >= (d - c)
+            lo, hi = (a, b) if along_x else (c, d)
+            t = lo + 9.0                           # (7.5 hung one right over the hero camera)
+            while t < hi - 3.0:
+                r = (t, t + 0.6, c, d) if along_x else (a, b, t, t + 0.6)
+                clear = not any(overlaps(r, h_, 0.3) for h_ in halls if h_ != (a, b, c, d))
+                far_from_pager = not level0 or math.hypot((r[0] + r[1]) / 2 - PAGER_AT[0],
+                                                          (r[2] + r[3]) / 2 - PAGER_AT[1]) > 3.0
+                if clear and far_from_pager:
+                    soffits.append((r[0], r[1], r[2], r[3], Hc - 0.35, Hc + 0.02))
+                t += 9.6
+        if level0:                                   # the hero hallway's end: soffits in both top corners
+            e = halls[0][1]
+            soffits += [(e - 1.5, e + 0.02, -1.22, -0.75, Hc - 0.5, Hc + 0.02),
+                        (e - 1.5, e + 0.02, 0.75, 1.22, Hc - 0.5, Hc + 0.02)]
+        covered = lambda p: any(sf[0] - 0.4 < p[0] < sf[1] + 0.4 and sf[2] - 0.4 < p[1] < sf[3] + 0.4  # noqa: E731
+                                for sf in soffits)
+        lights = [p for p in lights if not covered(p)]
+        if level0:                                   # over each stairwell's landing (lane D's, as it was)
+            lights += [(round(sh[0] + SHAFT_WT + LANDING / 2, 3), round(sum(shaft_lanes(sh)[:2]) / 2, 3)) for sh in SHAFTS]
+        hatches = []
+        for k, (a, b, c, d) in enumerate(halls):    # an access hatch now and then: its seams, a little sunk
+            along_x = (b - a) >= (d - c)
+            t = (a if along_x else c) + 5.4 + 1.7 * k
+            while t < (b if along_x else d) - 2.0:
+                cx_, cy_ = (t, (c + d) / 2 + 0.55) if along_x else ((a + b) / 2 + 0.55, t)
+                if not covered((cx_, cy_)) and all(math.hypot(cx_ - q[0], cy_ - q[1]) > 0.9 for q in lights):
+                    hatches.append((cx_, cy_))
+                    for (u0, u1, v0, v1) in ((-0.3, 0.3, -0.3, -0.297), (-0.3, 0.3, 0.297, 0.3),
+                                             (-0.3, -0.297, -0.3, 0.3), (0.297, 0.3, -0.3, 0.3)):
+                        mb.face([(cx_ + u0, cy_ + v0, Hc - 0.0005), (cx_ + u1, cy_ + v0, Hc - 0.0005),
+                                 (cx_ + u1, cy_ + v1, Hc - 0.0005), (cx_ + u0, cy_ + v1, Hc - 0.0005)], (0, 0, -1),
+                                "VentSlot", [(0, 0)] * 4)
+                t += 14.4
+        return mb.build(name), soffits, lights, hatches, covered
+
+    obs = [walls(runs, 0.0, "Paint", "SM_Walls"), floor(g, X, Y, 0.0, "FloorTile", FLOOR_M, "SM_Floor")]
+    ob, soffits, dome_lights, hatches, covered = ceiling(g, X, Y, HALLS, 0.0, dome_lights, "SM_Ceiling", level0=True)
+    obs.append(ob)
+    obs += [walls(runs1, L1, "PaintGreen", "SM_Walls_L1"), floor(g1, X1, Y1, L1, "VCTChecker", CHECKER_M, "SM_Floor_L1")]
+    ob, soffits1, dome_lights1, hatches1, covered1 = ceiling(g1, X1, Y1, L1_HALLS, L1, dome_lights1, "SM_Ceiling_L1")
+    obs.append(ob)
+    LOW.extend(sf[:5] for sf in soffits + soffits1)
 
     # ---- one dome light: a shallow opal dome in a turned metal ring, origin on the ceiling plane
     mb = MB(["DomeRim", "DomeLens"])
@@ -1059,10 +1275,18 @@ def build():
                "Panel", "Pipe"])
     flat = MB(["DoorGlass", "SignText", "SignTextFlat", "PlaqueText", "Artwork", "FloorMark", "SignRed",
                "OutletSlot", "VisionGlass", "RoomDark", "SignYellow", "SignBlack"])
+    flat_b = MB(["SignTextFlat", "SignBlack"])  # the basement's lettering (SM_Details_B)
+    flat.texts = flat_b.texts = TEXTS           # (the lettering itself: layout.json's texts)
     rngd = random.Random(SEED + 20)
 
     def bbox(run, t0, t1, o0, o1, z0, z1, r, mat, segs=3):
         trim.bevel_box(*place(run, min(t0, t1), max(t0, t1), o0, o1, z0, z1), r, mat, segs)
+
+    def slab(run, t0, t1, o0, o1, z0, z1, hole, mat):
+        """a leaf with a window (holed_slab) in a wall run's frame, hole = (t0, t1, z0, z1): the leaves are built on
+        the run ("y", 0, 0, W, 1), where t is x and o is y"""
+        assert run[0] == "y" and run[4] == 1, run
+        holed_slab(trim, t0, t1, run[1] + o0, run[1] + o1, z0, z1, hole, mat)
 
     def knob(run, t, z, profile, mat, seg=24):
         """a turned part standing out of the wall (a rose, a button): profile [(r, o)] outward from the face"""
@@ -1191,6 +1415,137 @@ def build():
         trim.bevel_box(t - 0.003, t, 0.0, 0.05, 0.11, 1.5, 0.0012, "KickPlate", segs=2)
         trim.bevel_box(t, t + 0.05, -0.003, 0.0, 0.11, 1.5, 0.0012, "KickPlate", segs=2)
 
+    # Level 1's (the psych ward's)
+    @prop()
+    def WardFrame(run, t, z):                   # a ward door's steel frame (its leaf: SM_WardLeaf); t its hinge
+        d0, d1 = t, t + DOOR_W
+        top = z + DOOR_H
+        for t0, t1, z0_, z1_ in ((d0 - 0.07, d0 + 0.004, z, top + 0.07), (d1 - 0.004, d1 + 0.07, z, top + 0.07),
+                                 (d0 - 0.07, d1 + 0.07, top - 0.004, top + 0.07)):
+            bbox(run, t0, t1, 0.0, 0.036, z0_, z1_, 0.004, "DoorFrame", segs=2)
+
+    MIRROR_Z = 2.42                             # the convex mirrors' middle over the floor
+    MIRROR_RIM = [(0.215, 0.0), (0.215, 0.03), (0.205, 0.037), (0.19, 0.037)]
+    MIRROR_DOME = [(0.196, 0.0), (0.182, 0.025), (0.152, 0.05), (0.107, 0.068), (0.056, 0.078), (0.0, 0.082)]
+
+    @prop()
+    def MirrorWall(run, t, z):                  # a convex security mirror high on a wall (a T-junction's far side)
+        trim.revolve(at_t(run, t, 0.0, z + MIRROR_Z), facing(run), MIRROR_RIM, "SignBlack", seg=40, outward=1)
+        trim.revolve(at_t(run, t, 0.03, z + MIRROR_Z), facing(run), MIRROR_DOME, "Chrome", seg=40, outward=1)
+
+    @prop()
+    def MirrorCorner(run, t, z):                # a convex mirror on an arm in an inside corner (the walls x = 0, y = 0;
+        ax = np.array((1.0, 1.0, -0.35))        # the hallway toward +x +y), facing out and a little down
+        ax /= np.linalg.norm(ax)
+        c = np.array((t + 0.23, 0.23, z + MIRROR_Z))
+        trim.revolve(tuple(c), tuple(ax), MIRROR_RIM, "SignBlack", seg=40, outward=1)
+        trim.revolve(tuple(c + ax * 0.03), tuple(ax), MIRROR_DOME, "Chrome", seg=40, outward=1)
+        trim.bevel_box(t, t + 0.006, 0.0, 0.08, z + MIRROR_Z - 0.06, z + MIRROR_Z + 0.06, 0.002, "SignBlack", segs=1)
+        trim.bevel_box(t, t + 0.08, 0.0, 0.006, z + MIRROR_Z - 0.06, z + MIRROR_Z + 0.06, 0.002, "SignBlack", segs=1)
+        trim.tube((t + 0.03, 0.03, z + MIRROR_Z), tuple(c + ax * 0.005), 0.012, "Handle", seg=12)
+
+    @prop()
+    def CCTV(run, t, z):                        # a ceiling CCTV dome: its housing, the smoked lens
+        trim.revolve((t, 0.0, z + H), (0, 0, 1), [(0.095, 0.0), (0.095, -0.022), (0.086, -0.028), (0.075, -0.028)],
+                     "Detector", seg=32)
+        trim.revolve((t, 0.0, z + H - 0.026), (0, 0, 1), [(0.075, 0.0), (0.073, -0.02), (0.063, -0.042),
+                                                          (0.046, -0.058), (0.023, -0.068), (0.0, -0.071)],
+                     "DoorGlass", seg=32)
+
+    @prop()
+    def DomeCage(run, t, z):                    # a wire guard over a dome light (SM_Dome: 0.178 m round, 0.095 deep)
+        c = np.array((t, 0.0, z + H))
+        arch = [(0.2, -0.008), (0.207, -0.045), (0.195, -0.085), (0.16, -0.118), (0.09, -0.138)]
+
+        def at(r, dz, a):
+            return tuple(c + (r * math.cos(a), r * math.sin(a), dz))
+        for r, dz, n in ((0.2, -0.008, 24), (0.195, -0.085, 24), (0.09, -0.138, 12)):    # rings
+            for k in range(n):
+                trim.tube(at(r, dz, 2 * math.pi * k / n), at(r, dz, 2 * math.pi * (k + 1) / n), 0.0035, "Vent", seg=6)
+        for k in range(8):                      # the wires over it
+            a = 2 * math.pi * (k + 0.5) / 8
+            for (r0, z0_), (r1, z1_) in zip(arch, arch[1:]):
+                trim.tube(at(r0, z0_, a), at(r1, z1_, a), 0.0035, "Vent", seg=6)
+        for k in range(4):                      # the tabs it's screwed up by
+            a = 2 * math.pi * (k + 0.5) / 4
+            p_ = c + (0.205 * math.cos(a), 0.205 * math.sin(a), 0.0)
+            trim.bevel_box(p_[0] - 0.012, p_[0] + 0.012, p_[1] - 0.012, p_[1] + 0.012, p_[2] - 0.006, p_[2], 0.002,
+                           "Vent", segs=1)
+
+    def mirrors(gr, X_, Y_, runs_, z0, rng_):
+        """Level 1's convex security mirrors, now and then: in the outer corner of a bend (an inside corner whose two
+        walls both run on past a hallway's width: not a dead end's), and high on the far wall of a T-junction facing
+        down its stem"""
+        nx_, ny_ = gr.shape
+        n_c = n_w = 0
+        for i in range(1, nx_):
+            for j in range(1, ny_):
+                q = [gr[i - 1, j - 1], gr[i, j - 1], gr[i - 1, j], gr[i, j]]
+                if sorted(q) != [0, 0, 0, 1]:
+                    continue
+                k = q.index(1)
+                hx, hy = (-1 if k in (0, 2) else 1), (-1 if k in (0, 1) else 1)     # the hallway's side
+                jh, js = (j if hy > 0 else j - 1), (j - 1 if hy > 0 else j)
+                ih, is_ = (i if hx > 0 else i - 1), (i - 1 if hx > 0 else i)
+                lx = ly = 0
+                while 0 <= ih + hx * lx < nx_ and gr[ih + hx * lx, jh] == 1 and gr[ih + hx * lx, js] == 0:
+                    lx += 1
+                while 0 <= jh + hy * ly < ny_ and gr[ih, jh + hy * ly] == 1 and gr[is_, jh + hy * ly] == 0:
+                    ly += 1
+                if lx * CS > 2.5 and ly * CS > 2.5 and rng_.random() < 0.6:
+                    put_at("MirrorCorner", (X_(i), Y_(j), z0), {(1, 1): 0, (-1, 1): 1, (-1, -1): 2, (1, -1): 3}[(hx, hy)])
+                    n_c += 1
+        halls = L1_HALLS
+        long_x = globals()["along_x"]           # (build() has a local of that name)
+        for st in halls:
+            for bar in halls:
+                if st is bar or long_x(st) == long_x(bar):
+                    continue
+                if long_x(bar):                 # a stem along y, into a bar along x (not at its end: a bend)
+                    if not (bar[0] + 0.1 < st[0] and st[1] < bar[1] - 0.1):
+                        continue
+                    t = (st[0] + st[1]) / 2
+                    if abs(st[3] - bar[3]) < 1e-6 and st[2] < bar[2]:
+                        wall = ("y", bar[3], -1)
+                    elif abs(st[2] - bar[2]) < 1e-6 and st[3] > bar[3]:
+                        wall = ("y", bar[2], 1)
+                    else:
+                        continue
+                else:                           # a stem along x, into a bar along y
+                    if not (bar[2] + 0.1 < st[2] and st[3] < bar[3] - 0.1):
+                        continue
+                    t = (st[2] + st[3]) / 2
+                    if abs(st[1] - bar[1]) < 1e-6 and st[0] < bar[0]:
+                        wall = ("x", bar[1], -1)
+                    elif abs(st[0] - bar[0]) < 1e-6 and st[1] > bar[1]:
+                        wall = ("x", bar[0], 1)
+                    else:
+                        continue
+                run = next((r for r in runs_ if r[0] == wall[0] and abs(r[1] - wall[1]) < 1e-3 and r[4] == wall[2]
+                            and r[2] + 0.4 < t < r[3] - 0.4), None)
+                if run is not None and rng_.random() < 0.6:
+                    put("MirrorWall", run, t, z0)
+                    n_w += 1
+        print("LEVEL| Level 1: %d corner mirrors, %d at T-junctions" % (n_c, n_w))
+
+    def cctv(halls, z0, lights, ceiling_at_, sprinklers_, hatches_, covered_, rng_):
+        """Level 1's CCTV domes, now and then: along each hallway, off its middle line, clear of the other things on
+        the ceiling"""
+        n_ = 0
+        for a, b, c, d in halls:
+            ax_ = (b - a) >= (d - c)
+            lo, hi = (a, b) if ax_ else (c, d)
+            t = lo + 2.7
+            while t < hi - 1.5:
+                p_ = (t, (c + d) / 2 - 0.65) if ax_ else ((a + b) / 2 - 0.65, t)
+                if rng_.random() < 0.25 and not covered_(p_) and \
+                        all(math.hypot(p_[0] - q[0], p_[1] - q[1]) > 0.9 for q in list(lights) + ceiling_at_) and \
+                        all(math.hypot(p_[0] - q[0], p_[1] - q[1]) > 0.6 for q in sprinklers_ + hatches_):
+                    put_at("CCTV", (p_[0], p_[1], z0))
+                    n_ += 1
+                t += 7.2
+        print("LEVEL| Level 1: %d CCTV domes" % n_)
+
     def door(run, d0, d1, leaf_mat, exit_=False, leaf_only=False):
         """a door in a wall run: frame, leaf, hinges, closer, lever or pull, vision panel, kick plate. An exit door
         is its frame only (its leaf is SM_ExitLeaf, it swings); so is a patient room's in the hallways now: its leaf
@@ -1212,8 +1567,7 @@ def build():
                    at_t(run, d0, -0.01, top + 0.005)], facing(run), "RoomDark", [(0, 0)] * 4)
         vc = latch_t - sgn * 0.25                 # the leaf round its vision panel's opening, on the latch side
         v0, v1 = vc - 0.085, vc + 0.085           # (user, 2026-10-25: closer to the handle)
-        for t0, t1, z0_, z1_ in ((la, v0, za, zb), (v1, lb, za, zb), (v0, v1, za, 1.2), (v0, v1, 1.8, zb)):
-            bbox(run, t0, t1, 0.0, 0.024, z0_, z1_, 0.003, leaf_mat)
+        slab(run, min(la, lb), max(la, lb), 0.0, 0.024, za, zb, (v0, v1, 1.2, 1.8), leaf_mat)
         for zh in (0.25, 1.05, 1.9):              # hinges: knuckles in the joint on the hinge side
             trim.tube(at_t(run, hinge_t - 0.002 * sgn, 0.03, zh - 0.05), at_t(run, hinge_t - 0.002 * sgn, 0.03, zh + 0.05),
                       0.007, "Handle", seg=12)
@@ -1257,127 +1611,204 @@ def build():
 
     hero_end = next(r for r in runs if r[0] == "x" and abs(r[1] - HALLS[0][1]) < 1e-3 and r[4] == -1 and
                     r[2] < 0.0 < r[3])
-    for run in runs:
+
+    def exit_door_fittings(run, spans):
+        """Level 0: a stairwell's exit door (one of the two), its sign; the hydrant cabinet or a pull station"""
         axis, at, a, b, n = run
-        L = b - a
         fwd = (n == -1) == (axis == "x")
-        spans = []                              # (t0, t1) kept clear of rails and skirting
         nu = np.array(facing(run), float)
         right = np.cross((0, 0, 1), -nu)
-        if id(run) in door_runs:                # a stairwell's exit door (one of the two), its sign
-            d0, d1 = door_runs[id(run)]["d0"], door_runs[id(run)]["d1"]
-            spans.append((d0 - 0.08, d1 + 0.08))
-            door(run, d0, d1, "ExitDoor", exit_=True)
-            cx_ = (d0 + d1) / 2                 # the lit sign over it
-            bbox(run, cx_ - 0.3, cx_ + 0.3, 0.0, 0.045, 2.22, 2.44, 0.008, "SignGreen")
-            text_raw(flat, "EMERGENCY\nEXIT", 0.06, at_t(run, cx_ + 0.07 * (1 if fwd else -1), 0.045, 2.33), facing(run),
-                     "SignText")
-            ax_ = np.array(at_t(run, cx_ - 0.21 * (1 if fwd else -1), 0.0455, 2.33))
-            arrow = [(-0.025, 0.04), (0.025, 0.04), (0.025, -0.005), (0.045, -0.005), (0.0, -0.05),
-                     (-0.045, -0.005), (-0.025, -0.005)]
-            flat.face([tuple(ax_ + right * u + np.array((0, 0, v))) for u, v in arrow], facing(run), "SignText",
-                      [(0, 0)] * 7)
-            if run is hero_end:                 # the hydrant cabinet, its red sign, the keep-clear mark on the floor
-                h0 = d1 + 0.12 if fwd else d0 - 0.12 - 0.95
-                h1 = h0 + 0.95
-                def ring(t0, t1, z0_, z1_, o0, o1, w, mat, r=0.004):
-                    for ta, tb, za, zb in ((t0, t0 + w, z0_, z1_), (t1 - w, t1, z0_, z1_), (t0 + w, t1 - w, z0_, z0_ + w),
-                                           (t0 + w, t1 - w, z1_ - w, z1_)):
-                        bbox(run, ta, tb, o0, o1, za, zb, r, mat, segs=2)
-                bbox(run, h0, h1, 0.0, 0.02, 0.38, 1.22, 0.004, "Cabinet", segs=2)      # its back
-                ring(h0, h1, 0.38, 1.22, 0.0, 0.14, 0.035, "Cabinet", r=0.01)            # its sides
-                c_ = h0 + 0.28 if fwd else h1 - 0.28   # the extinguishers' column, on the door's side
-                ca, cb = sorted((h0 + 0.035 if fwd else h1 - 0.035, c_))
-                ha, hb = sorted((cb + 0.02, h1 - 0.035) if fwd else (h0 + 0.035, ca - 0.02))
-                da, db = sorted((cb, ha) if fwd else (hb, ca))
-                bbox(run, da, db, 0.0, 0.14, 0.415, 1.185, 0.003, "Cabinet", segs=2)     # the divider
-                bbox(run, ca, cb, 0.0, 0.14, 0.795, 0.815, 0.003, "Cabinet", segs=2)
-                for z0_, z1_ in ((0.415, 0.795), (0.815, 1.185)):        # open niches, a bead round each
-                    ring(ca, cb, z0_, z1_, 0.12, 0.143, 0.014, "Cabinet", r=0.003)
-                    et = (ca + cb) / 2          # an extinguisher in it: body, shoulder, valve, hose
-                    trim.revolve(at_t(run, et, 0.07, z1_ - 0.05), (0, 0, 1),
-                                 [(0.0, 0.0), (0.012, 0.0), (0.012, -0.02), (0.035, -0.035), (0.045, -0.05),
-                                  (0.045, -(z1_ - z0_) + 0.07), (0.04, -(z1_ - z0_) + 0.055), (0.0, -(z1_ - z0_) + 0.05)],
-                                 "Extinguisher", seg=24)
-                    trim.tube(at_t(run, et, 0.07, z1_ - 0.05), at_t(run, et + 0.05, 0.075, z1_ - 0.04), 0.006,
-                              "Handle", seg=10)
-                    trim.tube(at_t(run, et + 0.02, 0.085, z1_ - 0.07), at_t(run, et + 0.032, 0.105, z0_ + 0.06), 0.007,
-                              "OutletSlot", seg=10)
-                bbox(run, ha, hb, 0.0, 0.14, 1.04, 1.185, 0.004, "Cabinet", segs=2)      # the alarm panel
-                ring(ha, hb, 0.415, 1.025, 0.12, 0.14, 0.07, "Cabinet")                  # the hose's door
-                ring(ha + 0.062, hb - 0.062, 0.477, 0.963, 0.12, 0.146, 0.01, "DoorFrame", r=0.003)
-                hc = (ha + hb) / 2
-                trim.revolve(at_t(run, hc, 0.025, 0.72), facing(run),                           # the reel's coil
-                             [(0.14 + 0.03 * math.cos(math.pi * k / 6), 0.03 + 0.03 * math.sin(math.pi * k / 6))
-                              for k in range(-6, 7)], "Hose", seg=40, outward=1)
-                knob(run, hc, 0.72, [(0.06, 0.02), (0.06, 0.08), (0.05, 0.09), (0.02, 0.095)], "SignRed")
-                text_raw(flat, "HYDRANT", 0.035, at_t(run, hc, 0.14, 0.99), facing(run), "SignText")
-                for bt in (ha + 0.06, ha + 0.16):        # the alarm's buttons, its bell
-                    knob(run, bt, 1.11, [(0.026, 0.14), (0.026, 0.16), (0.02, 0.168), (0.0, 0.17)], "SignRed")
-                knob(run, hb - 0.09, 1.11, [(0.045, 0.14), (0.045, 0.15), (0.03, 0.165), (0.0, 0.17)], "Chrome")
-                tc = np.array(at_t(run, (ca + cb) / 2, 0.003, 1.55))     # the red triangle, point down
-                flat.face([tuple(tc + right * u + np.array((0, 0, v))) for u, v in ((-0.1, 0.07), (0.1, 0.07),
-                                                                                     (0.0, -0.1))],
-                          facing(run), "SignRed", [(0, 0)] * 3)
-                text_raw(flat, "ALAT PEMADAM API", 0.011, at_t(run, (ca + cb) / 2, 0.003, 1.6), facing(run),
-                         "SignTextFlat", thick=0.0005)
-                for fx0, fx1, fy0, fy1 in ((0.02, 0.3, h0, h0 + 0.04), (0.02, 0.3, h1 - 0.04, h1),
-                                           (0.26, 0.3, h0, h1), (0.02, 0.06, h0, h1)):
-                    flat.box(*place(run, fy0, fy1, fx0, fx1, 0.0, 0.0015), "FloorMark", flat_uv, skip=("bottom",))
-                spans.append((h0 - 0.05, h1 + 0.05))
-            else:                               # a fire alarm's pull station beside the door
-                pt = d1 + 0.2 if fwd else d0 - 0.33
-                bbox(run, pt, pt + 0.13, 0.0, 0.05, 1.25, 1.39, 0.008, "SignRed")
-                bbox(run, pt + 0.035, pt + 0.095, 0.05, 0.06, 1.29, 1.33, 0.003, "Sanitizer", segs=2)
-                text_raw(flat, "FIRE", 0.022, at_t(run, pt + 0.065, 0.05, 1.36), facing(run), "SignTextFlat")
-                spans.append((pt - 0.02, pt + 0.15))
-        else:                                   # patient rooms' doors along it (planned above: doors_on)
-            for dd in doors_on.get(id(run), []):
-                d0, d1 = dd["d0"], dd["d1"]
-                spans.append((d0 - 0.08, d1 + 0.08))
-                put("RoomFrame", run, d0 if fwd else d1)     # its frame (the leaf: SM_PatientLeaf)
-                locked.append((at_t(run, (d0 + d1) / 2, 0.0, 0.0), facing(run), d1 - d0, "patient", dd["id"]))
-                pt = d1 + 0.12 if fwd else d0 - 0.32     # beside the latch: the plaque, the light switch under it
-                if dd["plaque"]:
-                    put("PlaqueSwitch", run, pt + 0.1)
-                    text_raw(flat, dd["number"], 0.04, at_t(run, pt + 0.1, 0.009, 1.55), facing(run), "PlaqueText",
-                             thick=0.0, out=0.0008, res=4)   # flat letters a hair proud, H-501: 318 of them
-                    spans.append((pt, pt + 0.2))
-                op = d0 - 0.45 if fwd else d1 + 0.33     # an outlet low on the hinge side
-                if a + 0.2 < op < b - 0.3:
-                    put("Outlet", run, op + 0.0375)
-                if rngd.random() < 0.45:        # a hand sanitiser dispenser by the door
-                    sp = d0 - 0.4 if fwd else d1 + 0.28
-                    if a + 0.2 < sp < b - 0.3:
-                        put("Sanitizer", run, sp + 0.06)
-                        spans.append((sp, sp + 0.12))
-        if L >= 6.0 and rngd.random() < 0.45:  # a print, where nothing else is (nor the directory board)
-            pc = a + L * rngd.uniform(0.3, 0.7)
-            if all(not (s0 - 0.5 < pc < s1 + 0.5) for s0, s1 in spans) and not (
-                    run is board_run and board_span[0] - 0.5 < pc < board_span[1] + 0.5):
-                put("Print%d" % rngd.randrange(3), run, pc)
-                spans.append((pc - 0.3, pc + 0.3))
-        if L >= 3.0:                            # sconces high on the walls
-            t = a + 1.8
-            while t < b - 1.0:
-                if all(not (s0 - 0.2 < t < s1 + 0.2) for s0, s1 in spans):
-                    put("Sconce", run, t)
-                t += 7.2
+        d0, d1 = door_runs[id(run)]["d0"], door_runs[id(run)]["d1"]
+        spans.append((d0 - 0.08, d1 + 0.08))
+        door(run, d0, d1, "ExitDoor", exit_=True)
+        cx_ = (d0 + d1) / 2                 # the lit sign over it
+        bbox(run, cx_ - 0.3, cx_ + 0.3, 0.0, 0.045, 2.22, 2.44, 0.008, "SignGreen")
+        text_raw(flat, "EMERGENCY\nEXIT", 0.06, at_t(run, cx_ + 0.07 * (1 if fwd else -1), 0.045, 2.33), facing(run),
+                 "SignText")
+        ax_ = np.array(at_t(run, cx_ - 0.21 * (1 if fwd else -1), 0.0455, 2.33))
+        arrow = [(-0.025, 0.04), (0.025, 0.04), (0.025, -0.005), (0.045, -0.005), (0.0, -0.05),
+                 (-0.045, -0.005), (-0.025, -0.005)]
+        flat.face([tuple(ax_ + right * u + np.array((0, 0, v))) for u, v in arrow], facing(run), "SignText",
+                  [(0, 0)] * 7)
+        if run is hero_end:                 # the hydrant cabinet, its red sign, the keep-clear mark on the floor
+            h0 = d1 + 0.12 if fwd else d0 - 0.12 - 0.95
+            h1 = h0 + 0.95
+            def ring(t0, t1, z0_, z1_, o0, o1, w, mat, r=0.004):
+                for ta, tb, za, zb in ((t0, t0 + w, z0_, z1_), (t1 - w, t1, z0_, z1_), (t0 + w, t1 - w, z0_, z0_ + w),
+                                       (t0 + w, t1 - w, z1_ - w, z1_)):
+                    bbox(run, ta, tb, o0, o1, za, zb, r, mat, segs=2)
+            bbox(run, h0, h1, 0.0, 0.02, 0.38, 1.22, 0.004, "Cabinet", segs=2)      # its back
+            ring(h0, h1, 0.38, 1.22, 0.0, 0.14, 0.035, "Cabinet", r=0.01)            # its sides
+            c_ = h0 + 0.28 if fwd else h1 - 0.28   # the extinguishers' column, on the door's side
+            ca, cb = sorted((h0 + 0.035 if fwd else h1 - 0.035, c_))
+            ha, hb = sorted((cb + 0.02, h1 - 0.035) if fwd else (h0 + 0.035, ca - 0.02))
+            da, db = sorted((cb, ha) if fwd else (hb, ca))
+            bbox(run, da, db, 0.0, 0.14, 0.415, 1.185, 0.003, "Cabinet", segs=2)     # the divider
+            bbox(run, ca, cb, 0.0, 0.14, 0.795, 0.815, 0.003, "Cabinet", segs=2)
+            for z0_, z1_ in ((0.415, 0.795), (0.815, 1.185)):        # open niches, a bead round each
+                ring(ca, cb, z0_, z1_, 0.12, 0.143, 0.014, "Cabinet", r=0.003)
+                et = (ca + cb) / 2          # an extinguisher in it: body, shoulder, valve, hose
+                trim.revolve(at_t(run, et, 0.07, z1_ - 0.05), (0, 0, 1),
+                             [(0.0, 0.0), (0.012, 0.0), (0.012, -0.02), (0.035, -0.035), (0.045, -0.05),
+                              (0.045, -(z1_ - z0_) + 0.07), (0.04, -(z1_ - z0_) + 0.055), (0.0, -(z1_ - z0_) + 0.05)],
+                             "Extinguisher", seg=24)
+                trim.tube(at_t(run, et, 0.07, z1_ - 0.05), at_t(run, et + 0.05, 0.075, z1_ - 0.04), 0.006,
+                          "Handle", seg=10)
+                trim.tube(at_t(run, et + 0.02, 0.085, z1_ - 0.07), at_t(run, et + 0.032, 0.105, z0_ + 0.06), 0.007,
+                          "OutletSlot", seg=10)
+            bbox(run, ha, hb, 0.0, 0.14, 1.04, 1.185, 0.004, "Cabinet", segs=2)      # the alarm panel
+            ring(ha, hb, 0.415, 1.025, 0.12, 0.14, 0.07, "Cabinet")                  # the hose's door
+            ring(ha + 0.062, hb - 0.062, 0.477, 0.963, 0.12, 0.146, 0.01, "DoorFrame", r=0.003)
+            hc = (ha + hb) / 2
+            trim.revolve(at_t(run, hc, 0.025, 0.72), facing(run),                           # the reel's coil
+                         [(0.14 + 0.03 * math.cos(math.pi * k / 6), 0.03 + 0.03 * math.sin(math.pi * k / 6))
+                          for k in range(-6, 7)], "Hose", seg=40, outward=1)
+            knob(run, hc, 0.72, [(0.06, 0.02), (0.06, 0.08), (0.05, 0.09), (0.02, 0.095)], "SignRed")
+            text_raw(flat, "HYDRANT", 0.035, at_t(run, hc, 0.14, 0.99), facing(run), "SignText")
+            for bt in (ha + 0.06, ha + 0.16):        # the alarm's buttons, its bell
+                knob(run, bt, 1.11, [(0.026, 0.14), (0.026, 0.16), (0.02, 0.168), (0.0, 0.17)], "SignRed")
+            knob(run, hb - 0.09, 1.11, [(0.045, 0.14), (0.045, 0.15), (0.03, 0.165), (0.0, 0.17)], "Chrome")
+            tc = np.array(at_t(run, (ca + cb) / 2, 0.003, 1.55))     # the red triangle, point down
+            flat.face([tuple(tc + right * u + np.array((0, 0, v))) for u, v in ((-0.1, 0.07), (0.1, 0.07),
+                                                                                 (0.0, -0.1))],
+                      facing(run), "SignRed", [(0, 0)] * 3)
+            text_raw(flat, "ALAT PEMADAM API", 0.011, at_t(run, (ca + cb) / 2, 0.003, 1.6), facing(run),
+                     "SignTextFlat", thick=0.0005)
+            for fx0, fx1, fy0, fy1 in ((0.02, 0.3, h0, h0 + 0.04), (0.02, 0.3, h1 - 0.04, h1),
+                                       (0.26, 0.3, h0, h1), (0.02, 0.06, h0, h1)):
+                flat.box(*place(run, fy0, fy1, fx0, fx1, 0.0, 0.0015), "FloorMark", flat_uv, skip=("bottom",))
+            spans.append((h0 - 0.05, h1 + 0.05))
+        else:                               # a fire alarm's pull station beside the door
+            pt = d1 + 0.2 if fwd else d0 - 0.33
+            bbox(run, pt, pt + 0.13, 0.0, 0.05, 1.25, 1.39, 0.008, "SignRed")
+            bbox(run, pt + 0.035, pt + 0.095, 0.05, 0.06, 1.29, 1.33, 0.003, "Sanitizer", segs=2)
+            text_raw(flat, "FIRE", 0.022, at_t(run, pt + 0.065, 0.05, 1.36), facing(run), "SignTextFlat")
+            spans.append((pt - 0.02, pt + 0.15))
 
-        def free(lo, hi, pad):
-            segs, cur = [], lo
-            for s0, s1 in sorted(spans):
-                if s0 - pad > cur:
-                    segs.append((cur, s0 - pad))
-                cur = max(cur, s1 + pad)
-            if cur < hi:
-                segs.append((cur, hi))
-            return [sg for sg in segs if sg[1] - sg[0] > 0.25]
-        for t0, t1 in free(a + 0.12, b - 0.12, 0.05):     # the crash rail, its ends turned back into the wall
-            extrude(run, RAIL, t0 + 0.056, t1 - 0.056, "Rail")
-        for t0, t1 in free(a, b, 0.0):
-            extrude(run, SKIRT, t0, t1, "Skirting", caps=("flat", "flat"))
+    def hall_fittings(runs_, z0, doors_on_, special, rng_, psych=False, board=None, reserve=(), signs=None):
+        """a storey's wall fittings, run by run: its rooms' doors (their frames, plaques, outlets; Level 0's sanitisers)
+        or a special run's own (special[id(run)](run, spans)); on Level 0 prints and sconces; Level 1's flat signs (in
+        the reserved spans by its doorways, and dealt out along its longer walls: signs); crash rails (not on Level 1:
+        nothing to tie anything to), skirting"""
+        for run in runs_:
+            axis, at, a, b, n = run
+            L = b - a
+            fwd = (n == -1) == (axis == "x")
+            spans = []                              # (t0, t1) kept clear of rails and skirting
+            if id(run) in special:
+                special[id(run)](run, spans)
+            else:                                   # rooms' doors along it (planned above: doors_on)
+                for dd in doors_on_.get(id(run), []):
+                    d0, d1 = dd["d0"], dd["d1"]
+                    spans.append((d0 - 0.08, d1 + 0.08))
+                    put("WardFrame" if psych else "RoomFrame", run, d0 if fwd else d1, z0)   # (the leaf: instanced)
+                    locked.append((at_t(run, (d0 + d1) / 2, 0.0, z0), facing(run), d1 - d0, dd["kind"], dd["id"]))
+                    pt = d1 + 0.12 if fwd else d0 - 0.32     # beside the latch: the plaque, the light switch under it
+                    if dd["plaque"]:
+                        put("PlaqueSwitch", run, pt + 0.1, z0)
+                        text_raw(flat, dd["number"], 0.04, at_t(run, pt + 0.1, 0.009, z0 + 1.55), facing(run),
+                                 "PlaqueText", thick=0.0, out=0.0008, res=4)   # flat letters a hair proud: H-501
+                        spans.append((pt, pt + 0.2))
+                    op = d0 - 0.45 if fwd else d1 + 0.33     # an outlet low on the hinge side
+                    if a + 0.2 < op < b - 0.3:
+                        put("Outlet", run, op + 0.0375, z0)
+                    if not psych and rng_.random() < 0.45:   # a hand sanitiser dispenser by the door
+                        sp = d0 - 0.4 if fwd else d1 + 0.28
+                        if a + 0.2 < sp < b - 0.3:
+                            put("Sanitizer", run, sp + 0.06, z0)
+                            spans.append((sp, sp + 0.12))
+            if not psych:
+                if L >= 6.0 and rng_.random() < 0.45:  # a print, where nothing else is (nor the directory board)
+                    pc = a + L * rng_.uniform(0.3, 0.7)
+                    if all(not (s0 - 0.5 < pc < s1 + 0.5) for s0, s1 in spans) and not (
+                            board and run is board[0] and board[1][0] - 0.5 < pc < board[1][1] + 0.5):
+                        put("Print%d" % rng_.randrange(3), run, pc, z0)
+                        spans.append((pc - 0.3, pc + 0.3))
+                if L >= 3.0:                            # sconces high on the walls
+                    t = a + 1.8
+                    while t < b - 1.0:
+                        if all(not (s0 - 0.2 < t < s1 + 0.2) for s0, s1 in spans):
+                            put("Sconce", run, t, z0)
+                        t += 7.2
+            else:
+                for r_, s0, s1 in reserve:              # by a doorway: its warnings
+                    if r_ is run:
+                        doorway_signs(run, s0, s1, z0, spans)
+                if signs is not None and L >= 4.5 and rng_.random() < 0.22:
+                    wall_sign(run, z0, spans, signs, rng_)
 
+            def free(lo, hi, pad):
+                segs, cur = [], lo
+                for s0, s1 in sorted(spans):
+                    if s0 - pad > cur:
+                        segs.append((cur, s0 - pad))
+                    cur = max(cur, s1 + pad)
+                if cur < hi:
+                    segs.append((cur, hi))
+                return [sg for sg in segs if sg[1] - sg[0] > 0.25]
+            if not psych:
+                for t0, t1 in free(a + 0.12, b - 0.12, 0.05):     # the crash rail, its ends turned back into the wall
+                    extrude(run, RAIL, t0 + 0.056, t1 - 0.056, "Rail")
+            for t0, t1 in free(a, b, 0.0):
+                extrude(run, SKIRT if z0 == 0.0 else [(o_, z_ + z0) for o_, z_ in SKIRT], t0, t1, "Skirting",
+                        caps=("flat", "flat"))
+
+    def flat_sign(run, t, z0, text, plate, ink, w, h, zc=1.6, size=0.07, arrow=0):
+        """a sign flat on the wall: a plate w x h centred at t, zc over the floor, its lettering fitted to it; an arrow
+        after it (+1 / -1: along t) if asked. Returns its span along the wall"""
+        bbox(run, t - w / 2, t + w / 2, 0.0, 0.012, z0 + zc - h / 2, z0 + zc + h / 2, 0.004, plate, segs=2)
+        tw = w - 0.06 - (0.12 if arrow else 0.0)
+        body, sz = fit_text(text, size, tw, h - 0.05, res=3)
+        tc = t - 0.07 * arrow                        # (the lettering beside the arrow)
+        text_raw(flat, body, sz, at_t(run, tc, 0.012, z0 + zc), facing(run), ink, thick=0.0, out=0.0008, res=3)
+        if arrow:                                    # a flat arrow pointing along the wall
+            ta = t + arrow * (w / 2 - 0.08)
+            sg = arrow
+            pts = [(-0.045, 0.012), (0.01, 0.012), (0.01, 0.03), (0.05, 0.0), (0.01, -0.03), (0.01, -0.012),
+                   (-0.045, -0.012)]
+            flat.face([at_t(run, ta + sg * u, 0.0128, z0 + zc + v) for u, v in pts], facing(run), ink, [(0, 0)] * 7)
+        return (t - w / 2, t + w / 2)
+
+    def wall_sign(run, z0, spans, signs, rng_):
+        """the next of Level 1's signs, flat on this wall where nothing else is, at eye height"""
+        axis, at, a, b, n = run
+        text, plate, ink = signs[0]
+        body, sz = fit_text(text, 0.07, 1.2, 0.17, res=3)
+        ew, eh = text_extent(body, sz, res=3)
+        arrow = 0
+        if text == "STAIRS":                         # pointing along the wall toward the nearer stairwell's doorway
+            tm = (a + b) / 2
+            near = min(l1_doors, key=lambda sd: math.hypot(*np.subtract(at_t(run, tm, 0.0, 0.0)[:2], (
+                sd["shaft"][1], (sd["d0"] + sd["d1"]) / 2))))
+            tgt = near["shaft"][1] if axis == "y" else (near["d0"] + near["d1"]) / 2
+            arrow = 1 if tgt > tm else -1
+        w, h = round(ew + 0.1 + (0.14 if arrow else 0.0), 3), round(eh + 0.09, 3)
+        for u in (0.5, 0.35, 0.65, 0.25, 0.75):
+            t = a + (b - a) * u
+            if a + 0.4 < t - w / 2 and t + w / 2 < b - 0.4 and \
+                    all(t + w / 2 + 0.15 < s0 or s1 < t - w / 2 - 0.15 for s0, s1 in spans):
+                spans.append(flat_sign(run, t, z0, body, plate, ink, w, h, size=sz, arrow=arrow))
+                signs.append(signs.pop(0))
+                signs_at.append((text, at_t(run, t, 0.0, z0), facing(run)))
+                return
+
+    def doorway_signs(run, s0, s1, z0, spans):
+        """Level 1: on the walls either side of a lane-U doorway, its warnings: on this stretch of wall (user
+        2026-12-10: by the doorway nearest the start, 1.5 m along, the plate ran past the wall's end where a side
+        hallway opens, hanging in the air), 0.3 m from the corner by the doorway at least, 0.15 m from its far end;
+        narrower if it's short, none if there's no room"""
+        axis, at, a, b, n = run
+        text, plate, ink = (("ELOPEMENT RISK\nKEEP DOORS CLOSED", "SignYellow", "SignBlack") if n > 0 else
+                            ("PATIENTS MUST BE ESCORTED\nBEYOND THIS POINT", "SignRed", "SignTextFlat"))
+        lo, hi = a + 0.3, min(b, s1) - 0.15
+        w = min(0.92, hi - lo)
+        if w < 0.6:
+            return
+        t = max(lo + w / 2, min(s0 + 1.2, hi - w / 2))
+        spans.append(flat_sign(run, t, z0, text, plate, ink, w, 0.26, size=0.055))
+
+    hall_fittings(runs, 0.0, doors_on, {id(sd["run"]): exit_door_fittings for sd in stair_doors}, rngd,
+                  board=(board_run, board_span))
 
     def b_door(run, dd):
         """a basement door (user, 2026-12-08: a different design from upstairs): its frame (UtilityFrame; the leaf is
@@ -1393,12 +1824,12 @@ def build():
         st = d1 + 0.26 if fwd else d0 - 0.26     # the number plate's middle, past the frame on the latch side
         put("NumberPlateB", run, st, BF)
         body, size = fit_text(dd["number"], 0.075, 0.26, 0.1, res=3)
-        text_raw(flat, body, size, at_t(run, st, 0.012, BF + 1.5), facing(run), "SignTextFlat", thick=0.0,
+        text_raw(flat_b, body, size, at_t(run, st, 0.012, BF + 1.5), facing(run), "SignTextFlat", thick=0.0,
                  out=0.0008, res=3)              # (light on black, like the sign over it: the walls are pale)
         hazard = label in ("ELECTRICAL", "BOILER ROOM", "OXYGEN", "BIOHAZARD")
         put("SignPlateHazard" if hazard else "SignPlate", run, lc, BF)
         body, size = fit_text(label, 0.075, 0.6, 0.125, res=3)
-        text_raw(flat, body, size, at_t(run, lc, 0.012, top + 0.22), facing(run),
+        text_raw(flat_b, body, size, at_t(run, lc, 0.012, top + 0.22), facing(run),
                  "SignBlack" if hazard else "SignTextFlat", thick=0.0, out=0.001, res=3)
         locked.append((at_t(run, lc, 0.0, BF), facing(run), d1 - d0, "utility", dd["id"]))
 
@@ -1477,18 +1908,20 @@ def build():
             if all(not (s0 - 0.3 < pc < s1 + 0.3) for s0, s1 in taken):
                 put("ElecPanel", run, pc, BF)
 
-    # stainless corner guards on every outside corner
-    nx_, ny_ = g.shape
-    for i in range(1, nx_):
-        for j in range(1, ny_):
-            q = [g[i - 1, j - 1], g[i, j - 1], g[i - 1, j], g[i, j]]
-            if sorted(q) != [0, 1, 1, 1]:
-                continue
-            k = q.index(0)
-            sx, sy = (-1 if k in (0, 2) else 1), (-1 if k in (0, 1) else 1)   # the solid's side of the corner
-            # CornerGuard is the (1, 1) corner; the others are it turned: (-1, 1) a quarter turn, (-1, -1) a half,
-            # (1, -1) three quarters
-            put_at("CornerGuard", (X(i), Y(j), 0.0), {(1, 1): 0, (-1, 1): 1, (-1, -1): 2, (1, -1): 3}[(sx, sy)])
+    def corner_guards(gr, X_, Y_, z0):
+        """stainless corner guards on every outside corner of a storey's hallways"""
+        nx_, ny_ = gr.shape
+        for i in range(1, nx_):
+            for j in range(1, ny_):
+                q = [gr[i - 1, j - 1], gr[i, j - 1], gr[i - 1, j], gr[i, j]]
+                if sorted(q) != [0, 1, 1, 1]:
+                    continue
+                k = q.index(0)
+                sx, sy = (-1 if k in (0, 2) else 1), (-1 if k in (0, 1) else 1)   # the solid's side of the corner
+                # CornerGuard is the (1, 1) corner; the others are it turned: (-1, 1) a quarter turn, (-1, -1) a half,
+                # (1, -1) three quarters
+                put_at("CornerGuard", (X_(i), Y_(j), z0), {(1, 1): 0, (-1, 1): 1, (-1, -1): 2, (1, -1): 3}[(sx, sy)])
+    corner_guards(g, X, Y, 0.0)
 
     # hanging wayfinding signs: navy plates on rods, lettered both sides
     for (sx_, sy_, along_x, label) in ((21.3, 0.0, True, "WARD 4"), (3.6, 0.0, True, "RADIOLOGY"),
@@ -1498,6 +1931,7 @@ def build():
         xa, xb, ya, yb = ((sx_ - 0.012, sx_ + 0.012, sy_ - hw, sy_ + hw) if along_x else
                           (sx_ - hw, sx_ + hw, sy_ - 0.012, sy_ + 0.012))
         trim.bevel_box(xa, xb, ya, yb, 2.3, 2.52, 0.006, "SignBlue")
+        LOW.append((xa, xb, ya, yb, 2.3))
         for o in (-0.32, 0.32):
             p_ = (sx_, sy_ + o) if along_x else (sx_ + o, sy_)
             trim.tube((p_[0], p_[1], 2.52), (p_[0], p_[1], H), 0.004, "Chrome", seg=8)
@@ -1505,45 +1939,115 @@ def build():
             body, size = fit_text(label, 0.075, 0.82, 0.17)
             text_raw(flat, body, size, (sx_ + nn[0] * 0.012, sy_ + nn[1] * 0.012, 2.41), nn, "SignTextFlat")
 
-    # the ceiling's soffits (a plaster bead on their edges), grilles, smoke detectors (their LEDs), sprinklers
-    for sf in soffits:
-        trim.bevel_box(*sf, 0.01, "Plaster", segs=3)
-    def in_hall(pt, margin):                    # in one hallway, at least margin from its ends and sides
-        return any(a + margin <= pt[0] <= b - margin and c + margin <= pt[1] <= d - margin for a, b, c, d in HALLS)
-    ceiling_at = []                             # the grilles and detectors placed: one per spot
-    for k, (p, q) in enumerate(zip(dome_lights, dome_lights[1:])):
-        if math.hypot(p[0] - q[0], p[1] - q[1]) > DOME_STEP + 0.1:
-            continue
-        m_ = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
-        # (two hallways' domes either side of a junction have the same midpoint: it had two grilles, crossed)
-        if covered(m_) or not in_hall(m_, 0.3) or any(math.hypot(m_[0] - o[0], m_[1] - o[1]) < 1.5 for o in ceiling_at):
-            continue
-        ceiling_at.append(m_)
-        along_x = abs(p[0] - q[0]) > abs(p[1] - q[1])
-        if k % 2 == 0:                          # a linear return-air grille across the hallway
-            put_at("Grille", (m_[0], m_[1], 0.0), 0 if along_x else 1)
-        else:                                   # a smoke detector, off to one side, its LED
-            off = 0.5
-            put_at("Detector", (m_[0], m_[1] + off, 0.0) if along_x else (m_[0] + off, m_[1], 0.0))
-    for p in dome_lights:                       # a sprinkler head 1.2 m along from each dome (or back, at an end)
-        hall = next(((a, b, c, d) for a, b, c, d in HALLS if a <= p[0] <= b and c <= p[1] <= d), None)
-        if hall is None:                        # (the landings' domes: none; it had used the last hallway's axis)
-            continue
-        along_x = (hall[1] - hall[0]) >= (hall[3] - hall[2])
-        for s_ in (1.2, -1.2):
-            sp_ = (p[0] + s_, p[1] + 0.35) if along_x else (p[0] + 0.35, p[1] + s_)
-            if in_hall(sp_, 0.2):               # (past a hallway's end it had hung one outside the building)
-                break
-        else:
-            continue
-        if covered(sp_) or any(math.hypot(sp_[0] - h_[0], sp_[1] - h_[1]) < 0.5 for h_ in hatches):
-            continue
-        put_at("Sprinkler", (sp_[0], sp_[1], 0.0))
+    def ceiling_fittings(halls, z0, lights, soffits_, hatches_, covered_):
+        """a storey's soffits (a plaster bead on their edges), grilles, smoke detectors (their LEDs), sprinklers.
+        Returns where the grilles and detectors went, and the sprinklers"""
+        for sf in soffits_:
+            trim.bevel_box(*sf, 0.01, "Plaster", segs=3)
+
+        def in_hall(pt, margin):                # in one hallway, at least margin from its ends and sides
+            return any(a + margin <= pt[0] <= b - margin and c + margin <= pt[1] <= d - margin for a, b, c, d in halls)
+        ceiling_at, sprinklers = [], []         # the grilles and detectors placed: one per spot
+        for k, (p, q) in enumerate(zip(lights, lights[1:])):
+            if math.hypot(p[0] - q[0], p[1] - q[1]) > DOME_STEP + 0.1:
+                continue
+            m_ = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+            # (two hallways' domes either side of a junction have the same midpoint: it had two grilles, crossed)
+            if covered_(m_) or not in_hall(m_, 0.3) or any(math.hypot(m_[0] - o[0], m_[1] - o[1]) < 1.5
+                                                          for o in ceiling_at):
+                continue
+            ceiling_at.append(m_)
+            along_x = abs(p[0] - q[0]) > abs(p[1] - q[1])
+            if k % 2 == 0:                      # a linear return-air grille across the hallway
+                put_at("Grille", (m_[0], m_[1], z0), 0 if along_x else 1)
+            else:                               # a smoke detector, off to one side, its LED
+                off = 0.5
+                put_at("Detector", (m_[0], m_[1] + off, z0) if along_x else (m_[0] + off, m_[1], z0))
+        for p in lights:                        # a sprinkler head 1.2 m along from each dome (or back, at an end)
+            hall = next(((a, b, c, d) for a, b, c, d in halls if a <= p[0] <= b and c <= p[1] <= d), None)
+            if hall is None:                    # (the landings' domes: none; it had used the last hallway's axis)
+                continue
+            along_x = (hall[1] - hall[0]) >= (hall[3] - hall[2])
+            for s_ in (1.2, -1.2):
+                sp_ = (p[0] + s_, p[1] + 0.35) if along_x else (p[0] + 0.35, p[1] + s_)
+                if in_hall(sp_, 0.2):           # (past a hallway's end it had hung one outside the building)
+                    break
+            else:
+                continue
+            if covered_(sp_) or any(math.hypot(sp_[0] - h_[0], sp_[1] - h_[1]) < 0.5 for h_ in hatches_):
+                continue
+            put_at("Sprinkler", (sp_[0], sp_[1], z0))
+            sprinklers.append(sp_)
+        return ceiling_at, sprinklers
+    ceiling_fittings(HALLS, 0.0, dome_lights, soffits, hatches, covered)
     obs.append(trim.smooth_build("SM_Trim"))
     obs.append(flat.build("SM_Details"))
+    obs.append(flat_b.build("SM_Details_B"))     # the basement's lettering (its doors' numbers and labels)
+    prop_mats = list(dict.fromkeys(trim.mats + flat.mats + ["WardDoor"]))
+
+    # ---- Level 1, the psych ward: its wall fittings (ward doors' frames, plaques, outlets; flat signs; skirting, no
+    # crash rails), its lane-U doorways' secure doors' surrounds, corner guards, convex mirrors, its ceiling's soffits,
+    # grilles, detectors, sprinklers, wire cages over its lights, CCTV domes. SM_Trim_L1, SM_Details_L1
+    trim = MB(["Skirting", "DoorFrame", "KickPlate", "Handle", "Plaque", "SignRed", "SignBlue", "SignYellow",
+               "SignBlack", "Plaster", "Vent", "VentSlot", "Detector", "Chrome", "Outlet", "OutletSlot", "SteelFrame",
+               "WardDoor", "DoorGlass"])
+    flat = MB(["SignTextFlat", "PlaqueText", "SignBlack", "SignRed", "OutletSlot"])
+    flat.texts = TEXTS
+    rngd1 = random.Random(SEED + 52)
+
+    def l1_doorway_fittings(run, spans):
+        """Level 1: a lane-U doorway (no door: the stairwell's) in its end wall: a steel frame round the opening, a card
+        reader beside it, a sign over it"""
+        sd = l1_door_runs[id(run)]
+        d0, d1 = sd["d0"], sd["d1"]
+        z0, top = L1, L1 + STAIR_DOOR_H
+        fwd = (run[4] == -1) == (run[0] == "x")
+        spans.append((d0 - 0.09, d1 + 0.09))
+        for t0, t1, z0_, z1_ in ((d0 - 0.07, d0 + 0.004, z0, top + 0.07), (d1 - 0.004, d1 + 0.07, z0, top + 0.07),
+                                 (d0 - 0.07, d1 + 0.07, top - 0.004, top + 0.07)):
+            bbox(run, t0, t1, 0.0, 0.035, z0_, z1_, 0.004, "DoorFrame", segs=2)
+        # the card reader on the latch side (as you face it, the right): a black box, its slot, a red light
+        cr = d1 + 0.22 if fwd else d0 - 0.22
+        bbox(run, cr - 0.045, cr + 0.045, 0.0, 0.028, z0 + 1.0, z0 + 1.16, 0.006, "SignBlack", segs=2)
+        bbox(run, cr - 0.03, cr + 0.03, 0.028, 0.031, z0 + 1.03, z0 + 1.09, 0.002, "DoorGlass", segs=1)
+        knob(run, cr, z0 + 1.125, [(0.005, 0.028), (0.005, 0.032), (0.0, 0.034)], "SignRed", seg=10)
+        spans.append((cr - 0.06, cr + 0.06))
+        # over it: SECURE UNIT / AUTHORIZED PERSONNEL ONLY, a red plate between the head and the ceiling
+        c = (d0 + d1) / 2
+        bbox(run, c - 0.6, c + 0.6, 0.0, 0.012, top + 0.1, top + 0.37, 0.004, "SignRed", segs=2)
+        text_raw(flat, "SECURE UNIT", 0.085, at_t(run, c, 0.012, top + 0.285), facing(run), "SignTextFlat", thick=0.0,
+                 out=0.0008, res=3)
+        body, sz = fit_text("AUTHORIZED PERSONNEL ONLY", 0.05, 1.1, 0.07, res=3)
+        text_raw(flat, body, sz, at_t(run, c, 0.012, top + 0.165), facing(run), "SignTextFlat", thick=0.0,
+                 out=0.0008, res=3)
+
+    signs, signs_at = [tuple(sg) for sg in L1_SIGNS], []
+    hall_fittings(runs1, L1, doors_on1, {id(sd["run"]): l1_doorway_fittings for sd in l1_doors}, rngd1, psych=True,
+                  reserve=l1_reserve, signs=signs)
+    print("LEVEL| Level 1: %d signs on its walls (and 4 by its doorways); first: %s" % (
+        len(signs_at), "; ".join("%s at (%.2f, %.2f) facing (%d, %d)" % (t_, p_[0], p_[1], f_[0], f_[1])
+                                    for t_, p_, f_ in signs_at[:6])))
+    corner_guards(g1, X1, Y1, L1)
+    mirrors(g1, X1, Y1, runs1, L1, rngd1)
+    ceiling_at1, sprinklers1 = ceiling_fittings(L1_HALLS, L1, dome_lights1, soffits1, hatches1, covered1)
+    # the lights: Level 1's hallways', and lane U's own (over its landing, and half way up the flight)
+    lane_u_lights = []
+    for sh in SHAFTS:
+        w0, w1, u0, u1 = shaft_lanes(sh)
+        x_top = sh[0] + SW + LANDING
+        x_foot = x_top + (RISERS - 1) * RUN
+        lane_u_lights += [(round((x_foot + sh[1] - SW) / 2, 3), round((u0 + u1) / 2, 3)),
+                          (round((x_top + x_foot) / 2, 3), round((u0 + u1) / 2, 3))]
+    for x_, y_ in dome_lights1 + lane_u_lights:  # a wire guard over every one
+        put_at("DomeCage", (x_, y_, L1))
+    # (lane U's: its landing's on, the one half way up D's flight flickers)
+    upstairs_lights = [(x_, y_, None) for x_, y_ in dome_lights1] + \
+        [(x_, y_, "flicker" if k == 1 else "on") for k, (x_, y_) in enumerate(lane_u_lights)]
+    cctv(L1_HALLS, L1, dome_lights1, ceiling_at1, sprinklers1, hatches1, covered1, rngd1)
+    obs.append(trim.smooth_build("SM_Trim_L1"))
+    obs.append(flat.build("SM_Details_L1"))
 
     # ---- the props' meshes: each kind used, once, in its own frame (PR at t = 0, z = 0), as SM_Prop_<kind>
-    prop_mats = list(dict.fromkeys(trim.mats + flat.mats))
     for kind in sorted({p[0] for p in props}):
         trim = flat = MB(prop_mats)
         PROPS[kind](PR, 0.0, 0.0)
@@ -1553,6 +2057,7 @@ def build():
     # it open from either side): local x from the hinge to the latch, y out of its hallway face, z up; origin on the
     # hinge line, at the floor, mid-thickness
     mb = MB(["ExitDoor", "SignGreen", "KickPlate", "SignText"])     # the leaf: only flat things (its collision box)
+    mb.texts = PART_TEXTS.setdefault("SM_ExitLeaf", [])
     W, T2 = EXIT_W, 0.0225
     mb.bevel_box(0.004, W - 0.004, -T2, T2, 0.008, DOOR_H - 0.004, 0.004, "ExitDoor")
     ht = W - 0.075
@@ -1584,12 +2089,11 @@ def build():
     # plates) that swings, like the exit doors; a paper sign taped on its hallway side. Same local frame as
     # SM_ExitLeaf; its levers and hinges ride on it in SM_RoomHandle
     mb = MB(["Door", "DoorFrame", "KickPlate", "RoomGlass", "Paper", "PlaqueText"])
+    mb.texts = PART_TEXTS.setdefault("SM_RoomLeaf", [])
     W = DOOR_W
     vc = W - 0.25
     v0, v1 = vc - 0.085, vc + 0.085
-    for xa, xb, za, zb in ((0.004, v0, 0.008, DOOR_H - 0.004), (v1, W - 0.004, 0.008, DOOR_H - 0.004),
-                           (v0, v1, 0.008, 1.2), (v0, v1, 1.8, DOOR_H - 0.004)):
-        mb.bevel_box(xa, xb, -T2, T2, za, zb, 0.003, "Door")
+    holed_slab(mb, 0.004, W - 0.004, -T2, T2, 0.008, DOOR_H - 0.004, (v0, v1, 1.2, 1.8), "Door")
     for sy in (1, -1):
         for xa, xb, za, zb in ((v0 - 0.02, v0, 1.18, 1.82), (v1, v1 + 0.02, 1.18, 1.82), (v0 - 0.02, v1 + 0.02, 1.18, 1.2),
                                (v0 - 0.02, v1 + 0.02, 1.8, 1.82)):
@@ -1616,6 +2120,7 @@ def build():
     # frame): its louvre and a lever each side, the deadbolt's thumb turn, its hinges, the paper sign on its hallway
     # side
     mb = MB(["SteelDoor", "SteelFrame", "VentSlot", "Handle", "Paper", "PlaqueText"])
+    mb.texts = PART_TEXTS.setdefault("SM_UtilityRoomLeaf", [])
     W = B_DOOR_W
     mb.bevel_box(0.004, W - 0.004, -T2, T2, 0.012, B_DOOR_H - 0.004, 0.003, "SteelDoor")
     lc, ht = W / 2, W - 0.08
@@ -1650,6 +2155,88 @@ def build():
     utility_leaf(("y", 0.0, 0.0, B_DOOR_W, 1), 0.0, 0.0)
     obs.append(trim.smooth_build("SM_UtilityLeaf"))
 
+    # ---- Level 1's ward doors (the psych ward, user 2026-12-09): a solid painted steel leaf in a steel frame
+    # (WardFrame), a narrow upright observation window of wired glass on the latch side with a sliding steel cover
+    # parked beside it in its tracks, a heavy lock escutcheon with a small knob and a key cylinder, a continuous hinge,
+    # a kick plate; no closer arm, no lever (nothing to tie anything to). SM_WardLeaf, the closed one (instanced at
+    # room_doors of kind "ward", SM_PatientLeaf's frame); SM_WardRoomLeaf + SM_WardRoomHandle, the break room's
+    # swinging one (SM_RoomLeaf's frame)
+    WV, WZ = 0.3, (1.15, 1.75)                  # the window's middle from the latch edge; its bottom and top
+
+    def ward_leaf(run, t, z):
+        d0, d1 = t, t + DOOR_W
+        hinge_t, latch_t = d0, d1
+        top = z + DOOR_H
+        flat.face([at_t(run, d0, -0.01, z), at_t(run, d1, -0.01, z), at_t(run, d1, -0.01, top + 0.005),
+                   at_t(run, d0, -0.01, top + 0.005)], facing(run), "RoomDark", [(0, 0)] * 4)
+        vc = latch_t - WV
+        v0, v1 = vc - 0.05, vc + 0.05
+        wz0, wz1 = z + WZ[0], z + WZ[1]
+        la, lb, za, zb = d0 + 0.004, d1 - 0.004, z + 0.01, top - 0.004
+        slab(run, la, lb, 0.0, 0.026, za, zb, (v0, v1, wz0, wz1), "WardDoor")
+        for t0, t1, z0_, z1_ in ((v0 - 0.016, v0, wz0 - 0.016, wz1 + 0.016), (v1, v1 + 0.016, wz0 - 0.016, wz1 + 0.016),
+                                 (v0 - 0.016, v1 + 0.016, wz0 - 0.016, wz0), (v0 - 0.016, v1 + 0.016, wz1, wz1 + 0.016)):
+            bbox(run, t0, t1, 0.026, 0.032, z0_, z1_, 0.002, "SteelFrame", segs=2)      # the glazing bead
+        flat.face([at_t(run, v0, 0.013, wz0), at_t(run, v1, 0.013, wz0), at_t(run, v1, 0.013, wz1),
+                   at_t(run, v0, 0.013, wz1)], facing(run), "VisionGlass", [(0, 0), (1, 0), (1, 1), (0, 1)])
+        flat.face([at_t(run, v0, 0.002, wz0), at_t(run, v1, 0.002, wz0), at_t(run, v1, 0.002, wz1),
+                   at_t(run, v0, 0.002, wz1)], facing(run), "RoomDark", [(0, 0)] * 4)
+        for zz in (wz0 - 0.04, wz1 + 0.024):    # the cover's tracks, the cover parked toward the hinge, its grip
+            bbox(run, v0 - 0.2, v1 + 0.016, 0.026, 0.04, zz, zz + 0.016, 0.002, "SteelFrame", segs=1)
+        bbox(run, v0 - 0.185, v0 - 0.035, 0.032, 0.036, wz0 - 0.03, wz1 + 0.03, 0.002, "KickPlate", segs=1)
+        knob(run, v0 - 0.155, z + 1.45, [(0.009, 0.036), (0.009, 0.046), (0.006, 0.05), (0.0, 0.051)], "Handle", seg=12)
+        ht = latch_t - 0.08                     # the escutcheon, a small knob, the key cylinder over it
+        bbox(run, ht - 0.04, ht + 0.04, 0.026, 0.034, z + 0.86, z + 1.18, 0.004, "Handle", segs=2)
+        knob(run, ht, z + 0.96, [(0.028, 0.034), (0.028, 0.04), (0.024, 0.048), (0.014, 0.053), (0.0, 0.055)], "Handle")
+        knob(run, ht, z + 1.1, [(0.017, 0.034), (0.017, 0.04), (0.014, 0.043)], "Handle", seg=16)
+        flat.face([at_t(run, ht - 0.002, 0.0432, z + 1.09), at_t(run, ht + 0.002, 0.0432, z + 1.09),
+                   at_t(run, ht + 0.002, 0.0432, z + 1.11), at_t(run, ht - 0.002, 0.0432, z + 1.11)], facing(run),
+                  "OutletSlot", [(0, 0)] * 4)
+        bbox(run, hinge_t + 0.004, hinge_t + 0.026, 0.026, 0.034, z + 0.03, top - 0.03, 0.002, "Handle", segs=1)
+        k0, k1 = d0 + 0.04, d1 - 0.04           # the kick plate and its screws
+        bbox(run, k0, k1, 0.026, 0.0285, z + 0.03, z + 0.3, 0.0015, "KickPlate", segs=2)
+        for tt in (k0 + 0.02, k1 - 0.02):
+            for zz in (0.05, 0.28):
+                knob(run, tt, z + zz, [(0.004, 0.0285), (0.0035, 0.03), (0.0, 0.0308)], "Handle", seg=10)
+
+    trim = flat = MB(["WardDoor", "SteelFrame", "KickPlate", "Handle", "VisionGlass", "RoomDark", "OutletSlot"])
+    ward_leaf(("y", 0.0, 0.0, DOOR_W, 1), 0.0, 0.0)
+    obs.append(trim.smooth_build("SM_WardLeaf"))
+
+    mb = MB(["WardDoor", "SteelFrame", "KickPlate", "RoomGlass", "Paper", "PlaqueText"])
+    mb.texts = PART_TEXTS.setdefault("SM_WardRoomLeaf", [])
+    W, T2 = DOOR_W, 0.0225
+    vc = W - WV
+    v0, v1 = vc - 0.05, vc + 0.05
+    wz0, wz1 = WZ
+    holed_slab(mb, 0.004, W - 0.004, -T2, T2, 0.01, DOOR_H - 0.004, (v0, v1, wz0, wz1), "WardDoor")
+    for sy in (1, -1):
+        for xa, xb, za, zb in ((v0 - 0.016, v0, wz0 - 0.016, wz1 + 0.016), (v1, v1 + 0.016, wz0 - 0.016, wz1 + 0.016),
+                               (v0 - 0.016, v1 + 0.016, wz0 - 0.016, wz0), (v0 - 0.016, v1 + 0.016, wz1, wz1 + 0.016)):
+            mb.bevel_box(xa, xb, *sorted((sy * T2, sy * (T2 + 0.006))), za, zb, 0.002, "SteelFrame", segs=2)
+        mb.bevel_box(0.04, W - 0.04, *sorted((sy * T2, sy * (T2 + 0.0025))), 0.03, 0.3, 0.0015, "KickPlate", segs=2)
+    mb.face([(v0, 0.0, wz0), (v1, 0.0, wz0), (v1, 0.0, wz1), (v0, 0.0, wz1)], (0, 1, 0), "RoomGlass", [(0, 0)] * 4)
+    for zz in (wz0 - 0.04, wz1 + 0.024):        # the cover on the hallway side, in its tracks
+        mb.bevel_box(v0 - 0.2, v1 + 0.016, T2, T2 + 0.014, zz, zz + 0.016, 0.002, "SteelFrame", segs=1)
+    mb.bevel_box(v0 - 0.185, v0 - 0.035, T2 + 0.006, T2 + 0.01, wz0 - 0.03, wz1 + 0.03, 0.002, "KickPlate", segs=1)
+    mb.box(0.12, 0.48, T2, T2 + 0.0008, 1.38, 1.64, "Paper", flat_uv, skip=("y0",))      # the paper sign
+    text_raw(mb, "EMS CREW\nONLY", 0.045, (0.3, T2 + 0.0008, 1.51), (0, 1, 0), "PlaqueText", thick=0.0005)
+    obs.append(mb.smooth_build("SM_WardRoomLeaf"))
+    mb = MB(["Handle", "OutletSlot"])
+    ht = W - 0.08
+    for sy in (1, -1):                          # an escutcheon, a knob and a key cylinder each side
+        mb.bevel_box(ht - 0.04, ht + 0.04, *sorted((sy * T2, sy * (T2 + 0.008))), 0.86, 1.18, 0.004, "Handle", segs=2)
+        mb.revolve((ht, sy * (T2 + 0.008), 0.96), (0, sy, 0), [(0.028, 0.0), (0.028, 0.006), (0.024, 0.014),
+                                                              (0.014, 0.019), (0.0, 0.021)], "Handle", seg=24, outward=1)
+        mb.revolve((ht, sy * (T2 + 0.008), 1.1), (0, sy, 0), [(0.017, 0.0), (0.017, 0.006), (0.014, 0.009)], "Handle",
+                   seg=16, outward=1)
+    mb.face([(ht - 0.002, T2 + 0.0172, 1.09), (ht + 0.002, T2 + 0.0172, 1.09), (ht + 0.002, T2 + 0.0172, 1.11),
+             (ht - 0.002, T2 + 0.0172, 1.11)], (0, 1, 0), "OutletSlot", [(0, 0)] * 4)
+    mb.bevel_box(0.004, 0.026, T2, T2 + 0.008, 0.03, DOOR_H - 0.03, 0.002, "Handle", segs=1)   # the continuous hinge
+    mb.revolve((v0 - 0.155, T2 + 0.01, 1.45), (0, 1, 0), [(0.009, 0.0), (0.009, 0.01), (0.006, 0.014), (0.0, 0.015)],
+               "Handle", seg=12, outward=1)     # the cover's grip
+    obs.append(mb.smooth_build("SM_WardRoomHandle"))
+
     # ---- the break room's shell, in its own frame (BR_ROOM; the game puts it behind one of the candidates each
     # run): warm walls, vinyl tile, the ceiling, the doorway's reveals through the 0.3 m wall and its threshold, its
     # frame on the room's side, skirting round the room
@@ -1680,6 +2267,7 @@ def build():
     obs.append(trim.smooth_build("SM_BreakShell"))
     # its sign, over the door's number plaque on the hallway side (the plaque: 0.12-0.32 m past the latch)
     trim = MB(["Plaque", "PlaqueText"])
+    trim.texts = PART_TEXTS.setdefault("SM_BreakSign", [])
     hall = ("y", 0.0, x0, x1, -1)                        # the hallway's wall face, looking out of the room
     pc = -(DOOR_W / 2 + 0.22)
     bbox(hall, pc - 0.15, pc + 0.15, 0.0095, 0.013, 1.48, 1.62, 0.003, "Plaque", segs=2)
@@ -1688,6 +2276,7 @@ def build():
     # in the basement (behind a utility door): a plate over the door's label sign (that one: its middle, 0.68 m wide,
     # B_DOOR_H + 0.14-0.3 m up, 12 mm proud)
     trim = MB(["Plaque", "PlaqueText"])
+    trim.texts = PART_TEXTS.setdefault("SM_BreakSignB", [])
     bbox(hall, -0.37, 0.37, 0.0125, 0.0195, B_DOOR_H + 0.12, B_DOOR_H + 0.32, 0.003, "Plaque", segs=2)
     body, size = fit_text("EMS BREAK ROOM", 0.06, 0.68, 0.16)
     text_raw(trim, body, size, at_t(hall, 0.0, 0.0195, B_DOOR_H + 0.22), facing(hall), "PlaqueText")
@@ -1695,30 +2284,48 @@ def build():
     # its contents (break_room.py: the kitchenette, the snack machine, the table, the couch...)
     obs += break_room.build(BR_ROOM, BR_DOOR, H)
 
-    # ---- the stairwell, down: a landing at Level 0, 20 tiled treads and risers with dark metal nosings
+    # ---- the stairwells' flights (user 2026-12-09: one down, one up): lane D's landing at Level 0 (through the exit
+    # door's opening), 20 tiled treads and risers down along +x with dark metal nosings; Level 0's landing on over the
+    # divider's gap and lane U; lane U's 20 up along +x from the same first riser to a landing at Level 1, its doorway's
+    # threshold. Every block solid (lane D's to the basement floor, lane U's to Level 0's)
     mb = MB(["FloorTile", "Nosing"])
     flights = []
+    tile_uv = lambda p, n: (p[0] / FLOOR_M, (p[1] if abs(n[2]) > 0.5 else p[2]) / FLOOR_M)   # noqa: E731
     for sh in SHAFTS:
         sx0, sx1, sy0, sy1 = sh
-        w0, w1 = sy0 + SW, sy1 - SW
+        w0, w1, u0, u1 = shaft_lanes(sh)
         x_top = sx0 + SW + LANDING             # the first riser
         tops = [(sx0, x_top, 0.0)] + [(x_top + (k - 1) * RUN, x_top + k * RUN, -RISE * k) for k in range(1, RISERS)]
         for xa, xb, zt_ in tops:                # each block solid to the basement floor; its top and its riser show
-            mb.box(xa, xb, w0, w1, BF, zt_, "FloorTile",
-                   lambda p, n: (p[0] / FLOOR_M, (p[1] if abs(n[2]) > 0.5 else p[2]) / FLOOR_M),
-                   skip=("bottom", "x0", "y0", "y1"))
+            mb.box(xa, xb, w0, w1, BF, zt_, "FloorTile", tile_uv, skip=("bottom", "x0", "y0", "y1"))
             mb.box(xb - 0.04, xb + 0.005, w0, w1, zt_ - 0.012, zt_ + 0.004, "Nosing", flat_uv,
                    skip=("bottom", "y0", "y1"))
-        flights.append((w0, w1, x_top, tops[-1][1]))     # (its inside, the first riser, the foot of the last)
+        flights.append((w0, w1, x_top, tops[-1][1], 0.0, BF))   # (its inside, the first riser, the foot, its floors)
+    for sh in SHAFTS:                           # (after both lane D's: their faces keep their order)
+        sx0, sx1, sy0, sy1 = sh
+        w0, w1, u0, u1 = shaft_lanes(sh)
+        x_top = sx0 + SW + LANDING
+        x_foot = x_top + (RISERS - 1) * RUN
+        ex, cu = sx1 - SW, (u0 + u1) / 2
+        pts = [(sx0 + SW, w1, 0.0), (x_top, w1, 0.0), (x_top, u1, 0.0), (sx0 + SW, u1, 0.0)]   # the landing, on
+        mb.face(pts, (0, 0, 1), "FloorTile", [tile_uv(q, (0, 0, 1)) for q in pts])
+        ups = [(x_top + (k - 1) * RUN, x_top + k * RUN, RISE * k) for k in range(1, RISERS)] + [(x_foot, ex, L1)]
+        for xa, xb, zt_ in ups:                 # each block solid to Level 0's floor; its top and its riser show
+            mb.box(xa, xb, u0, u1, 0.0, zt_, "FloorTile", tile_uv, skip=("bottom", "x1", "y0", "y1"))
+            mb.box(xa - 0.005, xa + 0.04, u0, u1, zt_ - 0.012, zt_ + 0.004, "Nosing", flat_uv,
+                   skip=("bottom", "y0", "y1"))
+        pts = [(ex, cu - 0.5, L1), (sx1, cu - 0.5, L1), (sx1, cu + 0.5, L1), (ex, cu + 0.5, L1)]  # the threshold
+        mb.face(pts, (0, 0, 1), "FloorTile", [tile_uv(q, (0, 0, 1)) for q in pts])
+        flights.append((u0, u1, x_top, x_foot, 0.0, L1))
     obs.append(mb.build("SM_Stairs"))
 
-    # ---- the basement: its hallways' concrete floor (and the stairwells' feet), the slab's soffit over them, block
-    # walls (painted two-tone in the game), the stairwells' walls below Level 0
+    # ---- the basement: its hallways' concrete floor, the slab's soffit over them, block walls (painted two-tone in
+    # the game). (The stairwells: SM_Shafts)
     def block_uv(p, n):
         u = p[1] if abs(n[0]) > 0.5 else p[0]
         return (u / BLOCK_M, (p[2] - BF) / BLOCK_M)
     mb = MB(["ConcreteFloor", "ConcreteCeiling", "Block"])
-    for x0_, x1_, y0_, y1_ in cell_strips(bg, BX, BY, (1, 2), PAD_SEAM):
+    for x0_, x1_, y0_, y1_ in cell_strips(bg, BX, BY, (1,), PAD_SEAM):
         pts = [(x0_, y0_, BF), (x1_, y0_, BF), (x1_, y1_, BF), (x0_, y1_, BF)]
         mb.face(pts, (0, 0, 1), "ConcreteFloor", [metre_uv(p, (0, 0, 1)) for p in pts])
     for x0_, x1_, y0_, y1_ in cell_strips(bg, BX, BY, (1,), PAD_SEAM):
@@ -1727,18 +2334,137 @@ def build():
     for run in b_runs:                          # (the break room's candidates' doorways open)
         axis, at, a, b, n = run
         segs, cur = [], a
-        for o0, o1 in sorted(openings.get(id(run), [])):
-            segs += [(cur, o0, BF, BC), (o0, o1, BF + B_DOOR_H + 0.005, BC)]
+        for o0, o1, hd in sorted(openings.get(id(run), [])):
+            segs += [(cur, o0, BF, BC), (o0, o1, BF + hd, BC)]
             cur = o1
         segs.append((cur, b, BF, BC))
         for t0, t1, z0_, z1_ in segs:
             pts = [at_t(run, t0, 0, z0_), at_t(run, t1, 0, z0_), at_t(run, t1, 0, z1_), at_t(run, t0, 0, z1_)]
             mb.face(pts, facing(run), "Block", [block_uv(p, facing(run)) for p in pts])
-    for w in shaft_walls:
-        w = split(w, BF, 0.0)
-        if w:
-            mb.box(*w, "Block", block_uv, skip=("top", "bottom") if w[5] >= 0.0 else ("bottom",))
     obs.append(mb.build("SM_Basement"))
+
+    # ---- the stairwells (user 2026-12-09: each one wider, a lane down and a lane up, a divider between): every face
+    # of their walls from the inside, explicitly (the old boxes skipped faces that showed: the end wall's inside at
+    # Level 0, a slot over each exit door and over each basement doorway), the divider, the lanes' and the landing's
+    # ceilings, the doorways' reveals, heads and floors, their outside where a basement hallway meets them; painted
+    # above Level 0's floor, block below. Their signs. One collidable mesh, SM_Shafts
+    def paint_uv(p, n):
+        if abs(n[2]) > 0.5:
+            return (p[0] / PAINT_M, p[1] / PAINT_M)
+        return ((p[1] if abs(n[0]) > 0.5 else p[0]) / PAINT_M, p[2] / PAINT_M)
+    mb = MB(["Paint", "Block", "Plaster", "ConcreteFloor", "SignBlue", "SignTextFlat"])
+    mb.texts = TEXTS
+
+    def vf(axis, at, t0, t1, z0_, z1_, n, mat):
+        """a wall's face on the plane axis = at (t along the other one), looking n along axis"""
+        if t1 - t0 < 1e-4 or z1_ - z0_ < 1e-4:
+            return
+        pts = ([(at, t0, z0_), (at, t1, z0_), (at, t1, z1_), (at, t0, z1_)] if axis == "x" else
+               [(t0, at, z0_), (t1, at, z0_), (t1, at, z1_), (t0, at, z1_)])
+        nn = (n, 0, 0) if axis == "x" else (0, n, 0)
+        mb.face(pts, nn, mat, [(block_uv if mat == "Block" else paint_uv)(q, nn) for q in pts])
+
+    def sw(axis, at, t0, t1, z0_, z1_, n):     # painted above Level 0's floor, block below
+        if z0_ < 0.0:
+            vf(axis, at, t0, t1, z0_, min(z1_, 0.0), n, "Block")
+        if z1_ > 0.0:
+            vf(axis, at, t0, t1, max(z0_, 0.0), z1_, n, "Paint")
+
+    def hf(x0_, x1_, y0_, y1_, z, nz, mat):
+        pts = [(x0_, y0_, z), (x1_, y0_, z), (x1_, y1_, z), (x0_, y1_, z)]
+        uv = {"Plaster": lambda q: (q[0], q[1]), "Paint": lambda q: paint_uv(q, (0, 0, 1)),
+              "Block": lambda q: (q[0] / BLOCK_M, q[1] / BLOCK_M)}.get(mat, lambda q: metre_uv(q, (0, 0, 1)))
+        mb.face(pts, (0, 0, nz), mat, [uv(q) for q in pts])
+
+    def doorway(axis_t0, t1, c, z0_, h, mat):    # an opening 1 m wide through an end wall (x axis_t0..t1) at y c
+        for yy, n in ((c - 0.5, 1), (c + 0.5, -1)):
+            vf("y", yy, axis_t0, t1, z0_, z0_ + h, n, mat)
+        hf(axis_t0, t1, c - 0.5, c + 0.5, z0_ + h, -1, mat)
+
+    def b_side(axis, at, n, lo, hi):
+        """the spans of [lo, hi] along one side of a stairwell's basement footprint (the plane axis = at) where the
+        cell just outside it (n) is a basement hallway's"""
+        out, cur = [], None
+        for k in range(int(round((hi - lo) / CS))):
+            t = lo + (k + 0.5) * CS
+            x, y = (at + n * CS / 2, t) if axis == "x" else (t, at + n * CS / 2)
+            i = math.floor((x - B_REGION[0]) / CS) + 1
+            j = math.floor((y - B_REGION[2]) / CS) + 1
+            if bg[i, j] == 1:
+                cur = [lo + k * CS, lo + (k + 1) * CS] if cur is None else [cur[0], lo + (k + 1) * CS]
+            elif cur is not None:
+                out.append(tuple(cur))
+                cur = None
+        if cur is not None:
+            out.append(tuple(cur))
+        return out
+
+    SDH, LU = STAIR_DOOR_H, L1 + H
+    for sh in SHAFTS:
+        sx0, sx1, sy0, sy1 = sh
+        w0, w1, u0, u1 = shaft_lanes(sh)
+        fx, ex = sx0 + SW, sx1 - SW
+        x_top = fx + LANDING
+        x_foot = x_top + (RISERS - 1) * RUN
+        cd, cu = (w0 + w1) / 2, (u0 + u1) / 2
+        o0, o1 = cd - EXIT_W / 2 - 0.005, cd + EXIT_W / 2 + 0.005
+        dh = DOOR_H + 0.005
+        # the front wall's inside round the exit door (Level 0's landing: lane D, the divider's gap; lane U up to its
+        # ceiling), the door's reveals and head
+        for t0, t1, z0_ in ((w0, o0, 0.0), (o1, u0, 0.0), (o0, o1, dh)):
+            sw("x", fx, t0, t1, z0_, H, 1)
+        sw("x", fx, u0, u1, 0.0, LU, 1)
+        for yy, n in ((o0, 1), (o1, -1)):
+            vf("y", yy, sx0, fx, 0.0, dh, n, "Paint")
+        hf(sx0, fx, o0, o1, dh, -1, "Paint")
+        # lane D: its outer wall, the divider's side and end, its end wall round the basement doorway (reveals, head,
+        # threshold), the floor at its foot, its ceiling (and the landing's over the divider's gap)
+        sw("y", w0, fx, x_top, 0.0, H, 1)
+        sw("y", w0, x_top, ex, BF, H, 1)
+        sw("y", w1, x_top, ex, BF, H, -1)
+        sw("x", x_top, w1, u0, 0.0, H, -1)
+        for t0, t1, z0_ in ((w0, cd - 0.5, BF), (cd + 0.5, w1, BF), (cd - 0.5, cd + 0.5, BF + SDH)):
+            sw("x", ex, t0, t1, z0_, H, -1)
+        doorway(ex, sx1, cd, BF, SDH, "Block")
+        hf(x_foot, sx1, cd - 0.5, cd + 0.5, BF, 1, "ConcreteFloor")
+        hf(x_foot, ex, w0, cd - 0.5, BF, 1, "ConcreteFloor")
+        hf(x_foot, ex, cd + 0.5, w1, BF, 1, "ConcreteFloor")
+        hf(fx, ex, w0, w1, H, -1, "Plaster")
+        hf(fx, x_top, w1, u0, H, -1, "Plaster")
+        # lane U: its outer wall, the divider's other side (over the landing, above the gap's ceiling), its end wall
+        # round Level 1's doorway (reveals, head), its ceiling
+        sw("y", u1, fx, ex, 0.0, LU, -1)
+        sw("y", u0, fx, x_top, H, LU, 1)
+        sw("y", u0, x_top, ex, 0.0, LU, 1)
+        for t0, t1, z0_ in ((u0, cu - 0.5, L1), (cu + 0.5, u1, L1), (cu - 0.5, cu + 0.5, L1 + SDH)):
+            sw("x", ex, t0, t1, z0_, LU, -1)
+        doorway(ex, sx1, cu, L1, SDH, "Paint")
+        hf(fx, ex, u0, u1, LU, -1, "Plaster")
+        # its outside in the basement, where a basement hallway meets it (lane U is solid down there)
+        ob = shaft_old(sh)
+        for axis, at, n, lo, hi in (("x", ob[0], -1, ob[2], ob[3]), ("x", ob[1], 1, ob[2], ob[3]),
+                                    ("y", ob[2], -1, ob[0], ob[1]), ("y", ob[3], 1, ob[0], ob[1])):
+            for t0, t1 in b_side(axis, at, n, lo, hi):
+                if axis == "x" and at == sx1 and t0 < cd + 0.5 and cd - 0.5 < t1:    # round the doorway
+                    for ta, tb, za in ((t0, cd - 0.5, BF), (cd + 0.5, t1, BF), (cd - 0.5, cd + 0.5, BF + SDH)):
+                        if tb > ta:
+                            vf(axis, at, ta, tb, za, BC, n, "Block")
+                else:
+                    vf(axis, at, t0, t1, BF, BC, n, "Block")
+        # the signs: a plate across the head of each flight (from wall to wall), facing the exit door: lane D's under its
+        # ceiling; lane U's (no ceiling there till Level 1's) higher, 3.05-3.39 m, so the pager (2 m tall, hovering) fits
+        # under it on the first steps (at 2.46 it had to shrink there; pager.js measures the headroom on load); over
+        # Level 1's doorway on the stairs' side
+        for (ya, yb), label, z0_ in (((w0, w1), "DOWN\nBASEMENT", 2.46), ((u0, u1), "UP\n2ND FLOOR", 3.05)):
+            mb.bevel_box(x_top + 0.02, x_top + 0.05, ya, yb, z0_, z0_ + 0.34, 0.006, "SignBlue", segs=2)
+            body, size = fit_text(label, 0.09, yb - ya - 0.2, 0.26, res=3)
+            text_raw(mb, body, size, (x_top + 0.02, (ya + yb) / 2, z0_ + 0.17), (-1, 0, 0), "SignTextFlat",
+                     thick=0.0, out=0.0008, res=3)
+        mb.bevel_box(ex - 0.012, ex, cu - 0.55, cu + 0.55, L1 + SDH + 0.08, L1 + SDH + 0.36, 0.004, "SignBlue", segs=2)
+        body, size = fit_text("PSYCHIATRIC UNIT · 2", 0.08, 1.0, 0.2, res=3)
+        text_raw(mb, body, size, (ex - 0.012, cu, L1 + SDH + 0.22), (-1, 0, 0), "SignTextFlat", thick=0.0,
+                 out=0.0008, res=3)
+    obs.append(mb.build("SM_Shafts"))
 
     # ---- pipes along every basement hallway under the slab, near one wall, hung on rods every 3 m (the runs along y
     # lower, where they cross the others)
@@ -1750,11 +2476,13 @@ def build():
             y, zc_ = d - 0.45, BC - 0.2 - r
             mb.tube((a, y, zc_), (b, y, zc_), r, "Pipe", seg=18)
             mb.tube((a, y - 0.3, zc_ + r - 0.04), (b, y - 0.3, zc_ + r - 0.04), 0.04, "Pipe", seg=12)
+            LOW.extend([(a, b, y - r, y + r, zc_ - r), (a, b, y - 0.34, y - 0.26, zc_ + r - 0.08)])
             for xh in np.arange(a + 1.5, b, 3.0):
                 mb.tube((xh, y, zc_ + r), (xh, y, BC), 0.008, "Pipe", seg=8)
         else:
             x, zc_ = a + 0.45, BC - 0.45 - r
             mb.tube((x, c, zc_), (x, d, zc_), r, "Pipe", seg=18)
+            LOW.append((x - r, x + r, c, d, zc_ - r))
             for yh in np.arange(c + 1.5, d, 3.0):
                 mb.tube((x, yh, zc_ + r), (x, yh, BC), 0.008, "Pipe", seg=8)
     obs.append(mb.smooth_build("SM_Pipes"))
@@ -1777,6 +2505,7 @@ def build():
         sl = wing.cells((fx_ - 0.3, fx_ + 0.3, fy_ - 0.6, fy_ + 0.6))
         holes |= {(i, j) for i in range(sl[0].start, sl[0].stop) for j in range(sl[1].start, sl[1].stop)}
     mb = MB(["Tile", "Block", "Coping", "PoolLamp", "Chrome", "DepthText"])
+    mb.texts = TEXTS
     W_ = wing
     flat = {}                                   # (z, normal z, material) -> {row j: [cells i]}: merged into strips
     for i in range(W_.nx):
@@ -1885,11 +2614,22 @@ def build():
         pools_out.append(dict(box=p["box"], floor=BF - p["depth"], water=wz))
     obs.append(mb.build("SM_Water"))
 
-    mb = MB(["Chrome"])                         # handrails both sides (900 mm over the nosings), the pool ladder
-    for w0, w1, x_top, x_foot in flights:
+    # handrails both sides (900 mm over the nosings), the pool ladder. Each runs on 0.3 m past both ends of its flight,
+    # but for the divider's side (lane D's +y, lane U's -y; flights are listed lane D's first, then lane U's): that one
+    # starts at the first riser and turns into the divider there, leaving Level 0's landing clear across both lanes
+    # (user, 2026-12-09: over it, the two of them left 0.59 m to the front wall, and the player couldn't get into lane U)
+    mb = MB(["Chrome"])
+    for k, (w0, w1, x_top, x_foot, z_top, z_foot) in enumerate(flights):
+        lane_u = k >= len(SHAFTS)
         for y, s_ in ((w0 + 0.075, 1), (w1 - 0.075, -1)):
-            a = (x_top - 0.3, y, 0.9)
-            b = (x_foot + 0.3, y, BF + 0.9)
+            a = (x_top - 0.3, y, z_top + 0.9)
+            b = (x_foot + 0.3, y, z_foot + 0.9)
+            if (s_ == -1) != lane_u:            # the divider's side: from the first riser, a return into the divider
+                t0 = (0.3 + 0.03) / (x_foot - x_top + 0.6)          # (3 cm over the first tread, on the same line)
+                a = tuple(a[i] + (b[i] - a[i]) * t0 for i in range(3))
+                mb.tube((a[0], y - s_ * 0.075, a[2]), (a[0], y + s_ * 0.02, a[2]), 0.02, "Chrome")
+                back = 0.02 / math.dist(a, b)  # the rail's end cap inside the return's bend
+                a = tuple(a[i] - (b[i] - a[i]) * back for i in range(3))
             mb.tube(a, b, 0.02, "Chrome")
             for t in (0.08, 0.5, 0.92):         # brackets back to the wall
                 p_ = [a[i] + (b[i] - a[i]) * t for i in range(3)]
@@ -1906,7 +2646,24 @@ def build():
         mb.box(lx - 0.25, lx + 0.25, ly - 0.17, ly - 0.07, BF + z - 0.012, BF + z + 0.012, "Chrome", flat_uv,
                skip=())
     obs.append(mb.smooth_build("SM_Rails"))
-    return obs, runs, b_runs, (dome_lights, strip_lights, pool_lights), hinges, (pools_out, pool_lamps), locked, room_doors, props
+    return (obs, runs, b_runs, (dome_lights, strip_lights, pool_lights, upstairs_lights), hinges, (pools_out, pool_lamps),
+            locked, room_doors, props, runs1)
+
+
+def layout_json(layout):
+    """layout.json's text: a key per line, and each entry of a list (a door, a light, a prop...) or of a dict on a
+    line of its own, compact (2026-12-09: with Level 1, indent=1 made it 1.35 MB, every number on a line)"""
+    out, items = ["{"], list(layout.items())
+    for i, (k, v) in enumerate(items):
+        if isinstance(v, list) and v and isinstance(v[0], (dict, list)):
+            body = "[\n" + ",\n".join("  " + json.dumps(x, separators=(",", ":")) for x in v) + "\n ]"
+        elif isinstance(v, dict):
+            body = "{\n" + ",\n".join("  %s: %s" % (json.dumps(kk), json.dumps(vv, separators=(",", ":")))
+                                       for kk, vv in v.items()) + "\n }"
+        else:
+            body = json.dumps(v, separators=(",", ":"))
+        out.append(" %s: %s%s" % (json.dumps(k), body, "," if i < len(items) - 1 else ""))
+    return "\n".join(out + ["}"]) + "\n"
 
 
 def main():
@@ -1923,9 +2680,17 @@ def main():
     water_normal()
     block()
     vct()
-    obs, runs, b_runs, (dome_lights, strip_lights, pool_lights), hinges, (pools, pool_lamps), locked, room_doors, props = build()
-    states = light_states(dome_lights, strip_lights, pool_lights)
+    vct_checker()
+    (obs, runs, b_runs, (dome_lights, strip_lights, pool_lights, upstairs_lights), hinges, (pools, pool_lamps), locked,
+     room_doors, props, runs1) = build()
+    states = light_states(dome_lights, strip_lights, pool_lights, upstairs_lights)
     for ob in obs:
+        if not len(ob.data.polygons):           # (all its lettering went to layout.json's texts: no stale copy left)
+            stale = os.path.join(OUT, ob.name + ".fbx")
+            if os.path.exists(stale):
+                os.remove(stale)
+            print("LEVEL| %s: empty, not written" % ob.name)
+            continue
         for o in bpy.context.scene.objects:
             o.select_set(o == ob)
         bpy.context.view_layer.objects.active = ob
@@ -2003,7 +2768,7 @@ def main():
         # door's number: H- (upstairs) or B-, its wing (1-9, see wing()), two digits
         "room_doors": [dict({"id": d["id"], "kind": d["kind"], "number": d["number"], "wing": d["wing"],
                              "hinge_cm": cm(*d["hinge"]), "x_axis": d["x_axis"], "y_axis": d["y_axis"],
-                             "width_cm": round((DOOR_W if d["kind"] == "patient" else B_DOOR_W) * 100, 1),
+                             "width_cm": round((B_DOOR_W if d["kind"] == "utility" else DOOR_W) * 100, 1),
                              "candidate": d["candidate"]}, **({"label": d["label"]} if "label" in d else {}))
                        for d in room_doors],
         # the break room (SM_BreakShell, SM_BreakRoom, SM_BreakDetails, and SM_BreakSign over the plaque upstairs or
@@ -2036,9 +2801,33 @@ def main():
         # Level 0's REGION as the viewer faces the wall): the wings (their numbers and boxes), Level 0's hallways, the
         # stairwells, the viewer
         "directory": directory(),
+        # the storeys (user 2026-12-09: the stairs go up to a third, Level 1, the psych ward): each one's name, its
+        # floor and ceiling (cm). Level 1's hallways' fittings are SM_Walls_L1 etc.; its doors are room_doors of kind
+        # "ward" (U-###, SM_WardLeaf; the break room's swinging one SM_WardRoomLeaf + SM_WardRoomHandle)
+        "storeys": [{"name": "basement", "floor_cm": round(BF * 100, 2), "ceiling_cm": round(BC * 100, 2)},
+                    {"name": "ground", "floor_cm": 0.0, "ceiling_cm": round(H * 100, 2)},
+                    {"name": "upstairs", "floor_cm": round(L1 * 100, 2), "ceiling_cm": round((L1 + H) * 100, 2)}],
+        "upstairs": {"floor_cm": round(L1 * 100, 2), "ceiling_cm": round((L1 + H) * 100, 2), "wall_runs": len(runs1)},
+        # the two stairwells (their outer boxes, x0, x1, y0, y1, from the basement's floor to their walls' top; cm):
+        # lane D (down) along the -y side, lane U (up) along the +y side, a divider between
+        "stairwells_cm": [cm(sh[0], sh[1], sh[2], sh[3], BF, SHAFT_TOP) for sh in SHAFTS],
+        # what hangs under the hallways' ceilings (x0, x1, y0, y1, its bottom's z; cm): soffits, hanging signs, the
+        # basement's pipes and strip lights (user 2026-12-10: the stretchers; the pager over one fits under them)
+        "low_cm": [[round(v * 100, 1) for v in b] for b in LOW],
+        # the static signs' lettering (user 2026-12-10, the signs' quality check), drawn by the game from a font
+        # texture (src/signs.js): each one's text (lines split by \n), its slot (the ink's material), the middle of its
+        # face and its facing (toward the viewer), its font size, and its width and height as Blender lays it (cm)
+        "texts": [{"text": t["text"], "ink": t["ink"], "at_cm": cm(*t["at"]), "n": [round(v, 6) for v in t["n"]],
+                   "size_cm": round(t["size"] * 100, 3), "box_cm": [round(t["w"] * 100, 2), round(t["h"] * 100, 2)]}
+                  for t in TEXTS],
+        # the lettering on the fixtures that move, by fixture (its mesh in fixtures.glb), as texts but in its own frame
+        "part_texts": {name: [{"text": t["text"], "ink": t["ink"], "at_cm": cm(*t["at"]), "n": [round(v, 6) for v in t["n"]],
+                               "size_cm": round(t["size"] * 100, 3),
+                               "box_cm": [round(t["w"] * 100, 2), round(t["h"] * 100, 2)]} for t in ts]
+                       for name, ts in sorted(PART_TEXTS.items()) if ts},
     }
     with open(os.path.join(OUT, "layout.json"), "w") as fh:
-        json.dump(layout, fh, indent=1)
+        fh.write(layout_json(layout))
     print("LEVEL| %d wall runs, %d basement wall runs, %d locked doors, %d room doors (%d can hold the break room), "
           "%d fixtures (%d on, %d flickering)" % (
               len(runs), len(b_runs), len(locked), len(room_doors), sum(d["candidate"] for d in room_doors), len(states),

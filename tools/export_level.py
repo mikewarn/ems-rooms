@@ -33,15 +33,18 @@ WEB = os.path.dirname(HERE)
 LEVEL = os.path.join(WEB, "build", "level")
 OUT = os.path.join(WEB, "public", "assets")
 STATIC = ["SM_Walls", "SM_Floor", "SM_Ceiling", "SM_Trim", "SM_Details", "SM_Stairs", "SM_Rails", "SM_Basement",
-          "SM_Pipes", "SM_PoolWing"]
+          "SM_Details_B", "SM_Pipes", "SM_PoolWing", "SM_Shafts",
+          # Level 1, the psych ward (user 2026-12-09)
+          "SM_Walls_L1", "SM_Floor_L1", "SM_Ceiling_L1", "SM_Trim_L1", "SM_Details_L1"]
 FIXTURES = ["SM_Dome", "SM_Strip", "SM_Troffer", "SM_ExitLeaf", "SM_ExitHandle", "SM_RoomLeaf", "SM_RoomHandle",
-            "SM_PatientLeaf", "SM_UtilityLeaf", "SM_UtilityRoomLeaf", "SM_BreakShell", "SM_BreakRoom", "SM_BreakDetails",
-            "SM_BreakSign", "SM_BreakSignB", "SM_Water"]
+            "SM_PatientLeaf", "SM_UtilityLeaf", "SM_UtilityRoomLeaf", "SM_WardLeaf", "SM_WardRoomLeaf",
+            "SM_WardRoomHandle", "SM_BreakShell", "SM_BreakRoom", "SM_BreakDetails", "SM_BreakSign", "SM_BreakSignB",
+            "SM_Water"]
 CHUNK = 24.0          # m: the static meshes' tiles
 # texture -> web size (colour maps as JPEG, normal maps as PNG)
 TEXTURES = {"T_Paint_C": 1024, "T_Paint_N": 1024, "T_FloorTile_C": 2048, "T_FloorTile_N": 1024,
             "T_Tile_C": 1024, "T_Tile_N": 512, "T_Prints_C": 1024, "T_Water_N": 1024,
-            "T_Block_C": 1024, "T_Block_N": 1024, "T_VCT_C": 1024}
+            "T_Block_C": 1024, "T_Block_N": 1024, "T_VCT_C": 1024, "T_VCTChecker_C": 1024}
 
 
 def import_fbx(names):
@@ -200,8 +203,9 @@ import_fbx(STATIC)
 strip_materials()
 chunk()
 export_glb(os.path.join(OUT, "level.glb"))
-# the props the layout places (a kind no longer built leaves its old FBX behind in build/level: not that)
-with open(os.path.join(OUT, "layout.json")) as fh:
+# the props the layout places (a kind no longer built leaves its old FBX behind in build/level: not that). From the
+# new layout (build/level's: public/assets' is the last export's, and missed a new kind the first time round)
+with open(os.path.join(LEVEL, "layout.json")) as fh:
     _kinds = {p["kind"] for p in json.load(fh)["props"]}
 import_fbx(FIXTURES + sorted(f[:-4] for f in os.listdir(LEVEL) if f.startswith("SM_Prop_") and f.endswith(".fbx")
                              and f[8:-4] in _kinds))

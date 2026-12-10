@@ -1,8 +1,8 @@
 // The set: the static meshes (in tiles), the light fixtures (instanced) and a small pool of real lights that follows the
 // player, the swinging doors (the two exit doors, the break room's), the patient rooms' doors (one a run opens on the
-// break room, see newRun), the locked doors, the props (instanced small fittings), the water, the pager. Positions in
-// layout.json are Unreal's cm (x, y, z);
-// u2t() turns them into three.js metres (x, z, y).
+// break room, see newRun), the locked doors, the props (instanced small fittings), the water, the pager; each storey's
+// share of them drawn only while the camera can see that storey (showStoreys). Positions in layout.json are Unreal's
+// cm (x, y, z); u2t() turns them into three.js metres (x, z, y).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
@@ -11,6 +11,8 @@ import { materialFor, glowMaterial, LENS, GLOW } from './materials.js';
 import { flicker } from './flicker.js';
 import { makePager } from './pager.js';
 import { Directory } from './directory.js';
+import { Stretchers } from './stretchers.js';
+import { signMaker } from './signs.js';
 
 export const u2t = (p) => new THREE.Vector3(p[0] / 100, p[2] / 100, p[1] / 100);
 
@@ -23,13 +25,39 @@ const POOL_SIZE = 8;        // real lights at once: the nearest lit fixtures you
                             // a phone: fewer, smaller shadow maps, see loadWorld's options)
 const RANK_EVERY = 0.2;     // s between re-rankings
 const CHECKS = 8;           // fixtures whose visibility is re-checked a frame (all of them every few frames)
-const HIDDEN = 30;          // m added to a fixture neither it nor the floor under it in sight (another storey: twice)
+const HIDDEN = 30;          // m added to a fixture neither it nor the floor under it in sight (another storey: twice;
+                            // on a storey not drawn, see showStoreys: twice more)
 const STAY = 1.5;           // m of preference for a fixture that has a light already (each move re-renders a shadow)
 const COLOR = new THREE.Color(1.0, 0.95, 0.86);
 const DOWN = new THREE.Vector3(0, -1, 0);
 const UP = new THREE.Vector3(0, 1, 0);
-// what the player walks on and into (level.glb's nodes, split into tiles <name>__<i>_<j>); trim, details, pipes aren't
-const SOLID = new Set(['SM_Walls', 'SM_Floor', 'SM_Ceiling', 'SM_Stairs', 'SM_Basement', 'SM_PoolWing', 'SM_Rails']);
+// what the player walks on and into (level.glb's nodes, split into tiles <name>__<i>_<j>; a storey over Level 0 has its
+// own, <name>_L1 for the one above it: SM_Walls_L1__2_3); trim, details, pipes aren't. SM_Shafts: the stairwells' walls,
+// landings and ceilings, all storeys' (an older level.glb has them in SM_Walls, SM_Basement, SM_Ceiling)
+const SOLID = new Set(['SM_Walls', 'SM_Floor', 'SM_Ceiling', 'SM_Stairs', 'SM_Basement', 'SM_PoolWing', 'SM_Rails',
+  'SM_Shafts']);
+const solidMesh = (base) => SOLID.has(base.replace(/_L\d+$/, ''));
+// the storeys' own static meshes (layout.storeys; see showStoreys): the basement's, Level 0's (the ground); every
+// <name>_L<n> is the storey n over the ground's; the stairwells' (SM_Shafts, SM_Stairs, SM_Rails) and anything else are
+// drawn from every storey
+const STOREY_MESHES = { basement: ['SM_Basement', 'SM_Pipes', 'SM_PoolWing', 'SM_Details_B'],
+  ground: ['SM_Walls', 'SM_Floor', 'SM_Ceiling', 'SM_Trim', 'SM_Details'] };
+// m in plan from a stairwell's box within which every storey it joins is drawn. From inside one you see up and down its
+// flights; from a hallway, through its door and up or down a flight to another storey's doorway: a sight line through
+// two doorways a storey apart (>= 1.2 m between the one's head and the other's sill, <= ~8.5 m apart across the box)
+// climbs >= 1 in 7, so from the eye (1.7 m over its floor) to the nearer doorway's sill is <= ~12 m
+const NEAR_WELL = 12;
+// the rooms' doors by kind (room_doors' kind): the closed leaf (instanced), the break room's swinging leaf when it's
+// behind one, the room's sign (over the plaque, or over a utility room's label sign). A kind not listed: SM_<Kind>Leaf,
+// SM_<Kind>RoomLeaf + SM_<Kind>RoomHandle, the plaque's sign
+const cap = (k) => k[0].toUpperCase() + k.slice(1);
+const LEAF = { patient: 'SM_PatientLeaf', utility: 'SM_UtilityLeaf', ward: 'SM_WardLeaf' };
+const SWING = { patient: ['SM_RoomLeaf', 'SM_RoomHandle'], utility: ['SM_UtilityRoomLeaf'],
+  ward: ['SM_WardRoomLeaf', 'SM_WardRoomHandle'] };
+const SIGN = { utility: 'SM_BreakSignB' };
+const leafPart = (k) => LEAF[k] || `SM_${cap(k)}Leaf`;
+const swingParts = (k) => SWING[k] || [`SM_${cap(k)}RoomLeaf`, `SM_${cap(k)}RoomHandle`];
+const signPart = (k) => SIGN[k] || 'SM_BreakSign';
 const PLUG = { h: 2.1, depth: 0.3 };    // m: what fills a closed candidate's doorway, from the wall's face back into it
 const LAST_DOOR = 'emsrooms.breakDoor';
 // the props: drawn within reach of the camera (the haze hides 84 % at 30 m); the small ones nearer
@@ -40,29 +68,88 @@ const PROP_REFILL = 2;      // m the camera moves before the props within reach 
 // propsTest (main.js, ?propstest only): makes a synthetic layout.props, see propstest.js. lockBreakDoor (every device
 // now): the break room's door stays shut until the player checks it (doorcheck.js, world.unlockBreakDoor)
 export async function loadWorld(scene, onProgress,
-  { realLights = POOL_SIZE, shadowSize = 512, propsTest = null, lockBreakDoor = false } = {}) {
+  { realLights = POOL_SIZE, shadowSize = 512, propsTest = null, lockBreakDoor = false, anisotropy = 8 } = {}) {
   const manager = new THREE.LoadingManager();
   manager.onProgress = (_u, done, total) => onProgress?.(done / total);
   const gltf = new GLTFLoader(manager);
   const draco = new DRACOLoader().setDecoderPath(import.meta.env.BASE_URL + 'draco/');
   gltf.setDRACOLoader(draco);
-  const [layout, level, fixtures, pager] = await Promise.all([
+  const [layout, level, fixtures, pager, stretcher] = await Promise.all([
     fetch(import.meta.env.BASE_URL + 'assets/layout.json').then((r) => r.json()),
     gltf.loadAsync(import.meta.env.BASE_URL + 'assets/level.glb'),
     gltf.loadAsync(import.meta.env.BASE_URL + 'assets/fixtures.glb'),
     gltf.loadAsync(import.meta.env.BASE_URL + 'assets/pager.glb'),
+    // (the stretchers in the hallways, stretchers.js; the game runs without them if it's missing)
+    gltf.loadAsync(import.meta.env.BASE_URL + 'assets/stretcher.glb').catch((e) => {
+      console.warn('world: no stretcher.glb, no stretchers:', e.message);
+      return null;
+    }),
   ]);
+
+  // ---- the storeys (layout.storeys, layout.stairwells_cm; both optional). Each storey's static meshes, light fixtures,
+  // closed doors, props and water are drawn only while the camera can see that storey (showStoreys); an older layout
+  // has neither key, and everything is drawn as before
+  const storeys = (layout.storeys || []).map((s) => ({ name: s.name, floor: s.floor_cm / 100, ceiling: s.ceiling_cm / 100 }))
+    .sort((a, b) => a.floor - b.floor);
+  const wells = (layout.stairwells_cm || []).map(([x0, x1, y0, y1, z0, z1]) =>     // three.js: x, z in plan, y up
+    ({ x0: x0 / 100, x1: x1 / 100, z0: y0 / 100, z1: y1 / 100, y0: z0 / 100, y1: z1 / 100 }));
+  // the storey a height is in: the highest whose floor it's over (a slab's lower half counts with the storey under it)
+  const storeyAt = (y) => {
+    let i = 0;
+    while (i + 1 < storeys.length && y >= (storeys[i].ceiling + storeys[i + 1].floor) / 2) i++;
+    return i;
+  };
+  const inWell = (p, m = 0.3) => wells.some((w) => p.x > w.x0 - m && p.x < w.x1 + m && p.z > w.z0 - m && p.z < w.z1 + m &&
+    p.y > w.y0 - m && p.y < w.y1 + m);
+  // which storey a thing at p (three.js) is drawn with: -1 always (in or at a stairwell: seen from any storey near it)
+  const storeyOf = (p) => (storeys.length < 2 || inWell(p) ? -1 : storeyAt(p.y));
+  let ground = storeys.findIndex((s) => s.name === 'ground');
+  if (ground < 0) ground = storeys.findIndex((s) => Math.abs(s.floor) < 0.5);
+  const meshStorey = (base) => {
+    if (storeys.length < 2 || ground < 0) return -1;
+    const up = /_L(\d+)$/.exec(base);
+    const i = up ? ground + Number(up[1]) : STOREY_MESHES.ground.includes(base) ? ground
+      : STOREY_MESHES.basement.includes(base) ? ground - 1 : -1;
+    return i >= 0 && i < storeys.length ? i : -1;
+  };
+  const byStorey = storeys.map(() => []);         // what's drawn with each storey (its .visible follows it)
+  const own = (o, i) => {
+    if (i >= 0) byStorey[i].push(o);
+    return o;
+  };
+
+  // ---- the signs' lettering (signs.js): one font texture for every text the level has; the fixtures' that move
+  // (layout.part_texts) built once each, in their own frames, for meshes() to put on them
+  const signs = signMaker([...(layout.texts || []), ...Object.values(layout.part_texts || {}).flat()],
+    { materialFor, anisotropy });
+  const partSigns = Object.fromEntries(Object.entries(layout.part_texts || {})
+    .map(([name, ts]) => [name, signs(ts).map(([, m]) => m)]));
 
   // ---- the static set
   const solid = [];
+  const tiles = new Set();
+  let shafts = false;
   level.scene.traverse((o) => {
     if (!o.isMesh) return;
     o.material = materialFor(o.material.name);
     o.castShadow = o.receiveShadow = true;
     let n = o;
     while (n.parent && n.parent !== level.scene) n = n.parent;
-    if (SOLID.has((n.userData.name || n.name).split('__')[0])) solid.push(o);
+    const base = (n.userData.name || n.name).split('__')[0];
+    if (solidMesh(base)) solid.push(o);
+    if (base === 'SM_Shafts') shafts = true;
+    if (!tiles.has(n)) {
+      tiles.add(n);
+      own(n, meshStorey(base));
+    }
   });
+  // storeys hidden only when the stairwells are their own meshes (else their walls, in the storeys' meshes, would
+  // vanish from a hallway that looks into one from further off)
+  const cull = storeys.length > 1 && wells.length > 0 && shafts;
+  if (storeys.length > 1 && !cull) {
+    console.warn(`world: ${storeys.length} storeys, ${wells.length} stairwells, ${shafts ? '' : 'no '}SM_Shafts: ` +
+      'every storey drawn all the time');
+  }
   scene.add(level.scene);
   level.scene.updateMatrixWorld(true);
   const gen = new StaticGeometryGenerator(solid);
@@ -79,7 +166,7 @@ export async function loadWorld(scene, onProgress,
     (parts[n.name] ||= []).push(o);
   });
 
-  // ---- light fixtures: instanced by kind and state; the flickering ones their own meshes
+  // ---- light fixtures: instanced by kind, state and storey; the flickering ones their own meshes
   const lit = [];
   const flickering = [];
   const byKind = {};
@@ -87,8 +174,11 @@ export async function loadWorld(scene, onProgress,
   const meshName = { dome: 'SM_Dome', strip: 'SM_Strip', troffer: 'SM_Troffer' };
   const m4 = new THREE.Matrix4();
   const yawOf = (L) => -THREE.MathUtils.degToRad(L.yaw || 0);      // Unreal's yaw: 0 along its x, 90 along its y
-  for (const [kind, list] of Object.entries(byKind)) {
-    for (const prim of parts[meshName[kind]] || []) {
+  for (const [name, list] of Object.entries(byKind)) {
+    // (a kind this doesn't know: lit like a dome, its mesh SM_<Kind>)
+    const kind = LIGHT[name] ? name : 'dome';
+    if (kind !== name) console.warn(`world: light kind "${name}" unknown, lit like a dome`);
+    for (const prim of parts[meshName[name] || `SM_${cap(name)}`] || []) {
       const slot = prim.material.name.replace(/^BR_/, '');
       const isLens = slot === LENS[kind][0];
       for (const state of ['on', 'off', 'flicker']) {
@@ -99,20 +189,32 @@ export async function loadWorld(scene, onProgress,
             const m = new THREE.Mesh(prim.geometry, glowMaterial(kind));
             m.position.copy(u2t(L.at));
             m.rotation.y = yawOf(L);
-            scene.add(m);
+            scene.add(own(m, storeyOf(m.position)));
             flickering.push({ L, mat: m.material, kind });
           }
           continue;
         }
         const mat = isLens ? (state === 'off' ? materialFor(LENS[kind][1]) : glowMaterial(kind)) : materialFor(slot);
-        const im = new THREE.InstancedMesh(prim.geometry, mat, sel.length);
-        sel.forEach((L, i) => im.setMatrixAt(i, m4.makeRotationY(yawOf(L)).setPosition(u2t(L.at))));
-        im.castShadow = false;      // a housing right over its own light would black out the ceiling round it
-        im.receiveShadow = true;
-        scene.add(im);
+        const groups = new Map();       // by storey (-1: drawn from every storey)
+        for (const L of sel) {
+          const s = storeyOf(u2t(L.at));
+          if (!groups.has(s)) groups.set(s, []);
+          groups.get(s).push(L);
+        }
+        for (const [s, ls] of groups) {
+          const im = new THREE.InstancedMesh(prim.geometry, mat, ls.length);
+          ls.forEach((L, i) => im.setMatrixAt(i, m4.makeRotationY(yawOf(L)).setPosition(u2t(L.at))));
+          im.castShadow = false;    // a housing right over its own light would black out the ceiling round it
+          im.receiveShadow = true;
+          scene.add(own(im, s));
+        }
       }
     }
-    for (const L of list) if (L.state !== 'off') lit.push({ ...L, pos: u2t(L.at).add(new THREE.Vector3(0, -LIGHT[kind].drop, 0)) });
+    for (const L of list) {
+      if (L.state === 'off') continue;
+      const pos = u2t(L.at).add(new THREE.Vector3(0, -LIGHT[kind].drop, 0));
+      lit.push({ ...L, kind, pos, storey: storeyOf(u2t(L.at)) });
+    }
   }
   // the floor under each (10 cm up): seeing it counts as seeing the light
   const bvh = collider.geometry.boundsTree;
@@ -152,7 +254,8 @@ export async function loadWorld(scene, onProgress,
   for (const prim of parts.SM_Water || []) {
     const w = new THREE.Mesh(prim.geometry, materialFor('Water'));
     w.renderOrder = 2;
-    scene.add(w);
+    prim.geometry.computeBoundingBox();
+    scene.add(own(w, storeyOf(prim.geometry.boundingBox.getCenter(new THREE.Vector3()))));
   }
   const pools = layout.pools.map((p) => ({
     x0: p.box_cm[0] / 100, x1: p.box_cm[1] / 100, z0: p.box_cm[2] / 100, z1: p.box_cm[3] / 100,
@@ -164,11 +267,20 @@ export async function loadWorld(scene, onProgress,
   const axis = (v) => u2t(v.map((x) => x * 100));
   const frame = (d) => new THREE.Matrix4().makeBasis(axis(d.x_axis), UP, axis(d.y_axis)).setPosition(u2t(d.hinge_cm));
   const meshes = (names, into) => {
-    for (const n of names) for (const prim of parts[n] || []) {
-      const m = new THREE.Mesh(prim.geometry, materialFor(prim.material.name));
-      m.castShadow = m.receiveShadow = !m.material.transparent;
-      m.userData.part = n;
-      into.add(m);
+    for (const n of names) {
+      for (const prim of parts[n] || []) {
+        const m = new THREE.Mesh(prim.geometry, materialFor(prim.material.name));
+        m.castShadow = m.receiveShadow = !m.material.transparent;
+        m.userData.part = n;
+        into.add(m);
+      }
+      for (const src of partSigns[n] || []) {      // its lettering (layout.part_texts), riding on it
+        const m = new THREE.Mesh(src.geometry, src.material);
+        m.receiveShadow = true;
+        m.renderOrder = src.renderOrder;
+        m.userData.part = n;
+        into.add(m);
+      }
     }
     return into;
   };
@@ -191,45 +303,61 @@ export async function loadWorld(scene, onProgress,
     scene.add(g);
     return hang({ g }, d, inset);
   };
-  // the rooms' doors (layout room_doors: the patient rooms' upstairs, the utility rooms' in the basement; the old
-  // layout: one fixed break_door, the room in level.glb). The break room's swinging leaf is a patient room's or a
-  // utility room's, whichever floor it's on this run (the other's meshes hidden)
+  // the rooms' doors (layout room_doors: the patient rooms' on Level 0, the utility rooms' in the basement, the psych
+  // ward's upstairs; the old layout: one fixed break_door, the room in level.glb). The break room's swinging leaf is
+  // the kind of door it's behind this run (the other kinds' meshes hidden; a patient room's if fixtures.glb has none
+  // for that kind)
   const roomDoors = layout.room_doors || [];
   const kindOf = (d) => d.kind || 'patient';
   const candidates = roomDoors.filter((d) => d.candidate);
   const BR = layout.break_room;
-  const SWING = { patient: ['SM_RoomLeaf', 'SM_RoomHandle'], utility: ['SM_UtilityRoomLeaf'] };
+  const swingFor = (k) => (swingParts(k).some((n) => parts[n]) ? swingParts(k) : SWING.patient);
+  const swingAll = [...new Set(['patient', ...candidates.map(kindOf)].flatMap(swingFor))];
   const breakDoor = roomDoors.length
-    ? (candidates.length && BR ? swinging(candidates[0], [...SWING.patient, ...SWING.utility], BR.leaf_inset_cm) : null)
+    ? (candidates.length && BR ? swinging(candidates[0], swingAll, BR.leaf_inset_cm) : null)
     : layout.break_door && swinging(layout.break_door, SWING.patient);
-  const doors = [...layout.exit_doors.map((d) => swinging(d, ['SM_ExitLeaf', 'SM_ExitHandle'])), breakDoor].filter(Boolean);
+  // (the exit doors swing for the pager too: `exit`, pager.js's pushDoors)
+  const exitDoors = layout.exit_doors.map((d) => swinging(d, ['SM_ExitLeaf', 'SM_ExitHandle'])).filter(Boolean);
+  for (const d of exitDoors) d.exit = true;
+  const doors = [...exitDoors, breakDoor].filter(Boolean);
   // their leaves hide what's behind them (they aren't in the collider); not through the glass
   const allLeaves = [];
   for (const d of doors) d.g.traverse((o) => { if (o.isMesh && !o.material.transparent) allLeaves.push(o); });
   for (const o of allLeaves) o.geometry.boundsTree ||= new MeshBVH(o.geometry);
   let leaves = allLeaves;     // the ones showing (newRun)
 
-  // the rooms' closed leaves: instanced, one instance a door, a patient room's (SM_PatientLeaf) or a utility room's
-  // (SM_UtilityLeaf); the break room's is hidden (see newRun)
-  const LEAF = { patient: 'SM_PatientLeaf', utility: 'SM_UtilityLeaf' };
-  const leafSets = {};
-  for (const [kind, part] of Object.entries(LEAF)) {
+  // the rooms' closed leaves: instanced by kind (a patient room's SM_PatientLeaf, a utility room's SM_UtilityLeaf, the
+  // psych ward's SM_WardLeaf, ...) and storey, one instance a door; the break room's is hidden (see newRun)
+  const doorStorey = (d) => storeyOf(u2t(d.hinge_cm).add(UP));     // (1 m over its sill)
+  const leafOf = new Map();       // door -> [its set's InstancedMeshes, its instance]
+  for (const kind of new Set(roomDoors.map(kindOf))) {
+    const part = leafPart(kind);
     const ds = roomDoors.filter((d) => kindOf(d) === kind);
-    if (!ds.length || !parts[part]) continue;
-    leafSets[kind] = { doors: ds, ims: parts[part].map((prim) => {
-      const im = new THREE.InstancedMesh(prim.geometry, materialFor(prim.material.name), ds.length);
-      ds.forEach((d, i) => im.setMatrixAt(i, frame(d)));
-      im.castShadow = false;    // flat in the wall: a shadow only onto the wall
-      im.receiveShadow = true;
-      scene.add(im);
-      return im;
-    }) };
+    if (!parts[part]) {
+      console.warn(`world: no ${part} in fixtures.glb; ${ds.length} ${kind} doors' leaves not drawn`);
+      continue;
+    }
+    const groups = new Map();
+    for (const d of ds) {
+      const s = doorStorey(d);
+      if (!groups.has(s)) groups.set(s, []);
+      groups.get(s).push(d);
+    }
+    for (const [s, gs] of groups) {
+      const ims = parts[part].map((prim) => {
+        const im = new THREE.InstancedMesh(prim.geometry, materialFor(prim.material.name), gs.length);
+        gs.forEach((d, i) => im.setMatrixAt(i, frame(d)));
+        im.castShadow = false;  // flat in the wall: a shadow only onto the wall
+        im.receiveShadow = true;
+        scene.add(own(im, s));
+        return im;
+      });
+      gs.forEach((d, i) => leafOf.set(d, [ims, i]));
+    }
   }
   const setLeaf = (d, m) => {
-    const set = leafSets[kindOf(d)];
-    if (!set) return;
-    const i = set.doors.indexOf(d);
-    for (const im of set.ims) {
+    const [ims, i] = leafOf.get(d) || [[]];
+    for (const im of ims) {
       im.setMatrixAt(i, m);
       im.instanceMatrix.needsUpdate = true;
     }
@@ -237,14 +365,16 @@ export async function loadWorld(scene, onProgress,
 
   // ---- the props: the repeated small fittings (door hardware, grilles, detectors, sconces, outlets, ...): layout.props,
   // each in a door's frame (hinge_cm its origin), its kind's mesh SM_Prop_<kind> in fixtures.glb (see placeProps)
-  const props = placeProps(propsTest ? propsTest({ THREE, layout, parts, bvh }) : layout.props || [], parts, frame);
+  const props = placeProps(propsTest ? propsTest({ THREE, layout, parts, bvh }) : layout.props || [], parts, frame,
+    storeyOf);
   scene.add(props.group);
+  // the static signs' lettering (layout.texts), from a font texture (signs.js); an older level.glb has it as geometry
+  for (const [s, mesh] of signs(layout.texts || [], storeyOf)) scene.add(own(mesh, s));
 
   // the break room: its shell, contents, details and sign, in its own frame (origin mid-doorway on the wall's face,
   // x along the wall, latch to hinge, y into the room), and its two domes, lit
   const room = meshes(['SM_BreakShell', 'SM_BreakRoom', 'SM_BreakDetails', 'SM_BreakSign', 'SM_BreakSignB'],
     new THREE.Group());
-  const SIGN = { patient: 'SM_BreakSign', utility: 'SM_BreakSignB' };   // over the plaque / over the label sign
   const roomLit = [];
   if (BR && breakDoor) {
     for (const c of BR.domes_cm || []) {
@@ -276,7 +406,8 @@ export async function loadWorld(scene, onProgress,
   const cam = layout.cameras.CAM_Hero;
   const start = layout.start ? { pos: u2t(layout.start.pos_cm), look: u2t(layout.start.look_cm) }
     : { pos: u2t(cam[0]), look: u2t(cam[1]) };
-  const board = layout.directory ? new Directory(layout.directory, { u2t, axis }) : null;
+  const board = layout.directory ? new Directory(layout.directory, { u2t, axis,
+    floors: new Set(roomDoors.map((d) => d.number?.[0]).filter(Boolean)) }) : null;
   if (board) scene.add(board.group);
 
   // ---- the pager: 19 x real size, hovering; it hunts the player (pager.js: a random spot each run, then along the
@@ -287,12 +418,72 @@ export async function loadWorld(scene, onProgress,
   scene.add(P);
   const glow = new THREE.PointLight(0x8fb4ff, 1.2, 4, 2);
   scene.add(glow);
+  // what it goes over (the stretchers, refilled each run: stretchers.js's place(); pager.js reads it)
+  const obstacles = { list: [], version: 0 };
   const hunter = makePager({ layout, model: P, glow, box: new THREE.Box3().setFromObject(P),    // (at the origin)
-    start: start.pos.clone().setY(0) });
+    start: start.pos.clone().setY(0), collider, obstacles });   // (the collider: the door heads and steps over and under it)
+
+  // ---- the stretchers (user 2026-12-10: obstacles to jump over; stretchers.js): placed each run across hallways; their
+  // boxes go in the run collider, their shape to the pager
+  // (every door's middle at the floor, its half width: the stretchers keep clear of them)
+  const doorMids = [...roomDoors.map((d) => [d, false]), ...layout.exit_doors.map((d) => [d, true])].map(([d, exit]) =>
+    Object.assign(u2t(d.hinge_cm).addScaledVector(axis(d.x_axis), d.width_cm / 200), { half: d.width_cm / 200, exit }));
+  const lowBoxes = (layout.low_cm || []).map(([x0, x1, y0, y1, z]) => ({ x0: x0 / 100, x1: x1 / 100, z0: y0 / 100,
+    z1: y1 / 100, y: z / 100 }));
+  const wingBox = layout.wing_cm && { x0: layout.wing_cm[0] / 100, x1: layout.wing_cm[1] / 100,
+    z0: layout.wing_cm[2] / 100, z1: layout.wing_cm[3] / 100 };
+  const stretchers = stretcher ? new Stretchers(stretcher.scene, { scene, own, storeys, storeyAt,
+    rects: hunter.nav.rects, pools, wing: wingBox, wells, bvh, lit: () => lit, doors: doorMids, low: lowBoxes,
+    start: start.pos, obstacles }) : null;
+
+  // ---- which storeys are drawn: the camera's own, and every storey a stairwell joins while the camera is within
+  // NEAR_WELL m of its box in plan (and within its height). The others' static meshes, light fixtures, closed doors,
+  // props, water, and the break room if it's on one, are hidden, so neither the view nor a shadow map draws them (a
+  // light's shadow map is only re-rendered when it moves; see update for the storeys shown again). The lights, the
+  // pager, the swinging doors and anything in a stairwell are drawn from every storey.
+  const shown = storeys.map(() => true);
+  let shownAt = 0;                // bumped whenever `shown` changes (the props gather again)
+  let roomStorey = -1;
+  const showRoom = () => {
+    const on = roomStorey < 0 || !cull || shown[roomStorey];
+    room.visible = !!chosen && on;
+    if (breakDoor) breakDoor.g.visible = on;
+  };
+  const planTo = (w, p) => Math.hypot(Math.max(w.x0 - p.x, 0, p.x - w.x1), Math.max(w.z0 - p.z, 0, p.z - w.z1));
+  // the storeys shown again this frame (null: none)
+  const showStoreys = (eye) => {
+    if (!cull) return null;
+    const want = storeys.map(() => false);
+    want[storeyAt(eye.y)] = true;
+    for (const w of wells) {
+      if (planTo(w, eye) > NEAR_WELL || eye.y < w.y0 - 1 || eye.y > w.y1 + 1) continue;
+      storeys.forEach((s, i) => { if (s.ceiling > w.y0 && s.floor < w.y1) want[i] = true; });
+    }
+    let fresh = null;
+    let changed = false;
+    want.forEach((on, i) => {
+      if (on === shown[i]) return;
+      shown[i] = on;
+      for (const o of byStorey[i]) o.visible = on;
+      if (on) (fresh ||= []).push(i);
+      changed = true;
+    });
+    if (changed) {
+      shownAt++;
+      showRoom();
+    }
+    return fresh;
+  };
 
   const w = layout.wing_cm || [600, 4440, -3240, -780];
   const world = {
     scene, collider, runCollider, doors, locked, pools, start,
+    stretchers,             // this run's in stretchers.spots ({ pos, yaw, storey, ceiling }); null without the model
+    obstacles,              // what the pager goes over ({ list, version }: stretchers.js)
+    // the storeys (bottom up: name, floor, ceiling, m; none in an older layout), the stairwells' boxes (three.js: x0,
+    // x1, z0, z1 in plan, y0, y1), the storey a height is in, and which storeys are drawn now (all of them unless the
+    // layout has both)
+    storeys, stairwells: wells, storeyAt, drawn: shown,
     props: props.group,     // the props' InstancedMeshes (SM_Prop_<kind>__<slot>); userData: counts per kind, drawn
     wing: { x0: w[0] / 100, x1: w[1] / 100, z0: w[2] / 100, z1: w[3] / 100 },    // the pool wing (in the basement)
     pager: hunter,          // obj, center, touches(feet), spawn(feet), chase(dt, feet), pose(t)
@@ -323,6 +514,7 @@ export async function loadWorld(scene, onProgress,
     return lit.map((L) => {
       let s = L.pos.distanceTo(eye);
       if (!L.seen) s += Math.abs(L.floor.y - (eye.y - 1.7)) > 2.5 ? 2 * HIDDEN : HIDDEN;
+      if (L.storey >= 0 && !shown[L.storey]) s += 2 * HIDDEN;     // on a storey not drawn: after every one that is
       return [L, has.has(L) ? s - STAY : s];
     }).sort((a, b) => a[1] - b[1]).slice(0, realLights).map((a) => a[0]);
   };
@@ -336,6 +528,8 @@ export async function loadWorld(scene, onProgress,
   const roomQ = new THREE.Matrix4();
   let chosen = null;
   world.newRun = () => {
+    const blocks = stretchers ? stretchers.place() : [];     // (before the pager's spawn: it rises over them)
+    for (const l of pool) l.shadow.needsUpdate = true;      // (the stretchers have moved: no old ones' shadows)
     hunter.spawn(start.pos.clone().setY(0));
     if (!runCollider || !candidates.length) return;
     let prev = null;
@@ -353,9 +547,10 @@ export async function loadWorld(scene, onProgress,
     world.breakNumber = d.number;
     hang(breakDoor, d, BR.leaf_inset_cm);
     const kind = kindOf(d);
-    breakDoor.g.traverse((o) => { if (o.userData.part) o.visible = SWING[kind].includes(o.userData.part); });
+    const swing = swingFor(kind);
+    breakDoor.g.traverse((o) => { if (o.userData.part) o.visible = swing.includes(o.userData.part); });
     leaves = allLeaves.filter((o) => o.visible);
-    room.traverse((o) => { if (o.userData.part?.startsWith('SM_BreakSign')) o.visible = o.userData.part === SIGN[kind]; });
+    room.traverse((o) => { if (o.userData.part?.startsWith('SM_BreakSign')) o.visible = o.userData.part === signPart(kind); });
     board?.draw(d, roomDoors);
     breakDoor.locked = lockBreakDoor;
     breakDoor.openTo = 0;
@@ -365,9 +560,11 @@ export async function loadWorld(scene, onProgress,
     const ya = axis(d.y_axis);
     room.position.copy(u2t(d.hinge_cm)).addScaledVector(xa, d.width_cm / 200);
     room.quaternion.setFromRotationMatrix(roomQ.makeBasis(xa.clone().negate(), UP, ya.clone().negate()));
-    room.visible = true;
+    roomStorey = doorStorey(d);
+    showRoom();
     room.updateMatrixWorld(true);
     for (const L of roomLit) {
+      L.storey = roomStorey;
       L.pos.copy(L.local).applyMatrix4(room.matrixWorld).y -= LIGHT.dome.drop;
       L.floor.copy(L.pos).setY(room.position.y + 0.1);
       L.seen = false;
@@ -389,6 +586,7 @@ export async function loadWorld(scene, onProgress,
     room.traverse((o) => {
       if (o.userData.part === 'SM_BreakShell' || o.userData.part === 'SM_BreakRoom') tris.push([o.geometry, o.matrixWorld]);
     });
+    tris.push(...blocks);       // the stretchers, a box a slice
     runCollider.geometry.dispose();
     runCollider.geometry = merged(tris);
     runCollider.geometry.boundsTree = new MeshBVH(runCollider.geometry);
@@ -415,7 +613,19 @@ export async function loadWorld(scene, onProgress,
     const ly = -rel.dot(axis(chosen.y_axis));
     return Math.abs(rel.y) < 1.2 && lx > x0 + 0.1 && lx < x1 - 0.1 && ly > 0.9 && ly < y1;
   };
+  // back out of it, in the hallway (main.js: after the win, stepping back out starts a new run): the player's middle
+  // more than their radius past the door's line, or nowhere near the room
+  world.leftBreakRoom = (p) => {
+    if (!chosen) return true;
+    rel.subVectors(p, room.position);
+    return -rel.dot(axis(chosen.y_axis)) < -0.4 || Math.abs(rel.y) > 1.5 || rel.lengthSq() > 100;
+  };
   world.update = (t, dt, eye) => {
+    // the storeys the eye can see. A light's shadow map leaves out what was hidden when it was rendered (under a light
+    // on Level 0 it's the basement's soffit, a back face to it, that stops its light at the floor: three.js casts a
+    // single-sided face's shadow from its back), so a storey shown again re-renders them all, once (as a respawn does:
+    // walking to within NEAR_WELL of a stairwell, or through one to another storey)
+    if (showStoreys(eye)) for (const l of pool) if (l.userData.fixture) l.shadow.needsUpdate = true;
     // which fixtures the eye can see: a few a frame, all at once after a jump (the start, a respawn)
     const jumped = eye.distanceToSquared(last) > 4;
     last.copy(eye);
@@ -450,7 +660,7 @@ export async function loadWorld(scene, onProgress,
       l.intensity = L ? LIGHT[L.kind].cd * (L.state === 'flicker' ? flicker(t, L.phase) : 1) : 0;
     }
     for (const f of flickering) f.mat.emissiveIntensity = GLOW[f.kind] * flicker(t, f.L.phase);
-    props.update(eye);
+    props.update(eye, shown, shownAt);
 
     hunter.pose(t);         // where it's got to, bobbing and swaying
   };
@@ -458,13 +668,14 @@ export async function loadWorld(scene, onProgress,
 }
 
 // layout.props as InstancedMeshes: one per kind and primitive (material slot) for the whole level, so a few dozen draw
-// calls however big the level is. update(eye) gathers the instances within the kind's reach of the camera (PROP_REACH,
-// PROP_SMALL; the margin PROP_REFILL) to the front of the kind's instance buffer (one, shared by its slots) whenever the
-// camera has moved PROP_REFILL m, and draws only those. Kinds come from the layout: a kind without a mesh warns once.
-// Drawn only: not in the collider (nor in the lights' sight checks), and no shadows of their own; they take the real
-// lights' shadows. They're in the scene from the load (all of them drawn until the first update), before any shadow
-// map is rendered or the materials are compiled.
-function placeProps(entries, parts, frame) {
+// calls however big the level is. update(eye, shown, stamp) gathers the instances within the kind's reach of the camera
+// (PROP_REACH, PROP_SMALL; the margin PROP_REFILL) and on a storey drawn (shown[storey]; storeyOf(point) gives each
+// instance's, -1 for always) to the front of the kind's instance buffer (one, shared by its slots) whenever the camera
+// has moved PROP_REFILL m or the storeys drawn have changed (stamp), and draws only those. Kinds come from the layout:
+// a kind without a mesh warns once. Drawn only: not in the collider (nor in the lights' sight checks), and no shadows
+// of their own; they take the real lights' shadows. They're in the scene from the load (all of them drawn until the
+// first update), before any shadow map is rendered or the materials are compiled.
+function placeProps(entries, parts, frame, storeyOf = () => -1) {
   const group = new THREE.Group();
   group.name = 'props';
   group.matrixAutoUpdate = false;
@@ -504,10 +715,12 @@ function placeProps(entries, parts, frame) {
     const n = list.length;
     const all = new Float32Array(n * 16);
     const mid = new Float32Array(n * 3);
+    const storey = new Int8Array(n);
     list.forEach((e, i) => {
       const f = frame(e);
       f.toArray(all, i * 16);
       v.copy(centre).applyMatrix4(f).toArray(mid, i * 3);
+      storey[i] = storeyOf(v);
     });
     const shown = new THREE.InstancedBufferAttribute(all.slice(), 16).setUsage(THREE.DynamicDrawUsage);
     const meshes = geos.map((g, j) => {
@@ -523,22 +736,25 @@ function placeProps(entries, parts, frame) {
       return im;
     });
     const reach = (PROP_SMALL[kind] ?? PROP_REACH) + radius + PROP_REFILL;
-    kinds.push({ n, all, mid, shown, meshes, reach2: reach * reach });
+    kinds.push({ n, all, mid, storey, shown, meshes, reach2: reach * reach });
     counts[kind] = n;
   }
   group.userData.counts = counts;
   group.userData.drawn = 0;
 
   const last = new THREE.Vector3(Infinity, 0, 0);
-  const update = (eye) => {
-    if (eye.distanceToSquared(last) < PROP_REFILL * PROP_REFILL) return;
+  let lastStamp = 0;
+  const update = (eye, drawnStoreys = [], stamp = 0) => {
+    if (stamp === lastStamp && eye.distanceToSquared(last) < PROP_REFILL * PROP_REFILL) return;
     last.copy(eye);
+    lastStamp = stamp;
     let drawn = 0;
     for (const K of kinds) {
-      const { all, mid } = K;
+      const { all, mid, storey } = K;
       const dst = K.shown.array;
       let c = 0;
       for (let i = 0; i < K.n; i++) {
+        if (storey[i] >= 0 && drawnStoreys[storey[i]] === false) continue;
         const dx = mid[i * 3] - eye.x;
         const dy = mid[i * 3 + 1] - eye.y;
         const dz = mid[i * 3 + 2] - eye.z;

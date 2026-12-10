@@ -30,6 +30,9 @@ const PLAIN = {
   SteelDoor: [[0.055, 0.085, 0.09], 0.32, 0], SteelFrame: [[0.045, 0.048, 0.05], 0.4, 0],
   SignBlack: [[0.012, 0.012, 0.013], 0.45, 0],
   SignYellow: [[0.78, 0.48, 0.01], 0.45, 0], Panel: [[0.33, 0.34, 0.34], 0.42, 0],
+  // upstairs, the psych ward (user, 2026-12-09: "theme the new floor ... to look like a psych ward"): its rooms' painted
+  // steel doors, a pale grey-green
+  WardDoor: [[0.42, 0.47, 0.41], 0.4, 0],
   // the break room
   CabinetWood: [[0.36, 0.2, 0.09], 0.5, 0], Laminate: [[0.5, 0.47, 0.4], 0.35, 0], Stainless: [[0.7, 0.7, 0.7], 0.22, 1],
   SinkDark: [[0.02, 0.02, 0.022], 0.3, 0], Fridge: [[0.78, 0.77, 0.73], 0.3, 0], Rubber: [[0.02, 0.02, 0.02], 0.8, 0],
@@ -54,8 +57,16 @@ export const LENS = { dome: ['DomeLens', 'DomeLensOff'], strip: ['StripTube', 'S
   troffer: ['TrofferLens', 'TrofferLensOff'] };
 
 const loader = new THREE.TextureLoader();
-function tex(name, { srgb = false, repeat = 1 } = {}) {
-  const t = loader.load(`${import.meta.env.BASE_URL}assets/tex/${name}`);
+const texUrl = (name) => `${import.meta.env.BASE_URL}assets/tex/${name}`;
+// fallback: another texture's image to use if this one doesn't load (a texture newer than the assets)
+function tex(name, { srgb = false, repeat = 1, fallback = null } = {}) {
+  const t = loader.load(texUrl(name), undefined, undefined, fallback ? () => {
+    console.warn(`materials: no ${name}, ${fallback} in its place`);
+    loader.load(texUrl(fallback), (f) => {
+      t.image = f.image;
+      t.needsUpdate = true;
+    });
+  } : undefined);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;
@@ -80,7 +91,11 @@ function build(slot) {
     PaintWarm: () => new THREE.MeshStandardMaterial({ map: tex('T_Paint_C.jpg', { srgb: true }), color: lin([1.0, 0.86, 0.64]),
       normalMap: tex('T_Paint_N.png'), normalScale: new THREE.Vector2(0.25, -0.25), roughness: 0.55 }),
     VCT: () => new THREE.MeshStandardMaterial({ map: tex('T_VCT_C.jpg', { srgb: true }), roughness: 0.35 }),
-    Block: () => block(),
+    // the psych ward's floors: worn 12 in vinyl tiles in a checkerboard (the plain VCT if the texture isn't there)
+    VCTChecker: () => new THREE.MeshStandardMaterial({
+      map: tex('T_VCTChecker_C.jpg', { srgb: true, fallback: 'T_VCT_C.jpg' }), roughness: 0.35 }),
+    Block: () => twoTone(BLOCK),
+    PaintGreen: () => twoTone(WARD),
     RoomGlass: () => glass([0.6, 0.64, 0.64], 0.1),
     VendGlass: () => glass([0.55, 0.6, 0.62], 0.18, { rough: 0.03, side: THREE.FrontSide }),   // one-sided, facing out of the machine
     ConcreteFloor: () => concrete([0.78, 0.76, 0.72], 0.75),
@@ -111,13 +126,13 @@ function glass(c, opacity, { rough = 0.05, side = THREE.DoubleSide } = {}) {
     depthWrite: false });
 }
 
-// the basement's painted block walls: two-tone by height, a darker green-grey dado to 1.2 m over the floor, a darker
-// stripe along its top, pale cream-grey above; the dado's paint a little glossier (the texture is near white)
-const DADO = { top: -3.6 + 1.2, stripe: 0.05 };
-function block() {
-  const m = new THREE.MeshStandardMaterial({ map: tex('T_Block_C.jpg', { srgb: true }), normalMap: tex('T_Block_N.png'),
-    normalScale: new THREE.Vector2(1, -1), roughness: 0.62 });
-  const v3 = (c) => `vec3(${c.map((x) => x.toFixed(3)).join(', ')})`;      // multipliers, linear
+// painted walls two-tone by height (three.js y, world): a dado below `top`, a darker stripe `stripe` m tall along its
+// top, another colour above; the dado's paint a little glossier (gloss: roughness down by that much). The colours are
+// multipliers on the texture's, linear
+function twoTone({ map, normalMap, normalScale, roughness, top, stripe, below, band, above, gloss = 0.3 }) {
+  const m = new THREE.MeshStandardMaterial({ map: tex(map, { srgb: true }), normalMap: tex(normalMap),
+    normalScale: new THREE.Vector2(...normalScale), roughness });
+  const v3 = (c) => `vec3(${c.map((x) => x.toFixed(3)).join(', ')})`;
   const over = (y) => `smoothstep(${y.toFixed(3)} - aw, ${y.toFixed(3)} + aw, vPaintY)`;
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vPaintY;')
@@ -125,13 +140,28 @@ function block() {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPaintY;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         float aw = fwidth(vPaintY);
-        float dado = 1.0 - ${over(DADO.top)};
-        float stripe = (1.0 - dado) * (1.0 - ${over(DADO.top + DADO.stripe)});
-        diffuseColor.rgb *= mix(mix(${v3([0.95, 0.92, 0.8])}, ${v3([0.27, 0.35, 0.29])}, dado), ${v3([0.1, 0.15, 0.11])}, stripe);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - 0.3 * dado;');
+        float dado = 1.0 - ${over(top)};
+        float stripe = (1.0 - dado) * (1.0 - ${over(top + stripe)});
+        diffuseColor.rgb *= mix(mix(${v3(above)}, ${v3(below)}, dado), ${v3(band)}, stripe);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - ${gloss.toFixed(3)} * dado;`);
   };
+  // three.js keys its compiled programs on onBeforeCompile's source text, the same for every twoTone: without its own
+  // key the second one (Block, PaintGreen) would reuse the first's shader, colours and height and all
+  const key = `twoTone ${map} ${top} ${stripe} ${below} ${band} ${above} ${gloss}`;
+  m.customProgramCacheKey = () => key;
   return m;
 }
+
+// the basement's painted block walls: a darker green-grey dado to 1.2 m over the floor, a darker stripe along its top,
+// pale cream-grey above (the texture is near white)
+const BLOCK = { map: 'T_Block_C.jpg', normalMap: 'T_Block_N.png', normalScale: [1, -1], roughness: 0.62,
+  top: -3.6 + 1.2, stripe: 0.05, below: [0.27, 0.35, 0.29], band: [0.1, 0.15, 0.11], above: [0.95, 0.92, 0.8] };
+// upstairs, the psych ward's walls (user, 2026-12-09): Paint's plaster and roller stipple, two-tone like the
+// basement's: a muted sea-green dado to 1.2 m over its floor (y 3.6), a thin darker green stripe, dull cream above.
+// Paint's texture is a warm cream (linear ~0.71, 0.60, 0.57; luminance 0.62): these multipliers make the cream ~0.60
+// (Paint's brightness, so the lights read the same), the green ~0.48, the stripe ~0.13
+const WARD = { map: 'T_Paint_C.jpg', normalMap: 'T_Paint_N.png', normalScale: [0.25, -0.25], roughness: 0.55,
+  top: 3.6 + 1.2, stripe: 0.04, below: [0.52, 0.85, 0.75], band: [0.11, 0.24, 0.19], above: [0.92, 1.0, 0.81] };
 
 export function materialFor(name) {
   const slot = name.replace(/^BR_/, '').replace(/\.\d+$/, '');

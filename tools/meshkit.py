@@ -32,6 +32,7 @@ class MB:
         self._mi = {}                       # slot name -> index (checked against mats on use)
         self._cols = [_DEFCOL]              # the colour palette; faces keep an index into it
         self._colix = {_DEFCOL: 0}
+        self.texts = None                   # a list: text_raw records its lettering there instead (see text_raw)
         self.clear()
 
     def clear(self):
@@ -526,7 +527,18 @@ def fit_text(body, size, w, h, res=12):
 
 def text_raw(mb, body, size, centre, n, mat, thick=0.002, out=0.0, res=12):
     """white letters (a font curve) on a wall-facing plate: centre in Unreal's frame, n the plate's facing (toward
-    the viewer), lying out from centre along n"""
+    the viewer), lying out from centre along n.
+    Into a builder with a `texts` list, the lettering isn't geometry: it's recorded there (its text, size, the middle of
+    its face, n, its slot, its width and height as it would lie) and the game draws it from a font texture (src/signs.js;
+    user 2026-12-10, a quality check on the signs: as geometry, strokes thinner than a pixel dropped out, whole letters
+    at a time, at the lower resolutions the game drops to)"""
+    if mb.texts is not None:
+        nu = np.array(n, float)
+        at = np.array(centre, float) + nu * (out + thick)
+        w, h = text_extent(body, size, res)
+        mb.texts.append(dict(text=body, size=size, at=tuple(float(v) for v in at), n=tuple(float(v) for v in nu),
+                             ink=mat, w=w, h=h))
+        return
     co, sizes, flat = _glyphs(body, size, res, thick)
     nu = np.array(n, float)
     right = np.cross((0, 0, 1), -nu)                        # the viewer's right, in Unreal's frame

@@ -2,9 +2,10 @@
 // it. There should be a progress bar animation that's 1.5 seconds long showing 'Checking'. If they found the right
 // door, the door unlocks and they can enter the break room. If it's the wrong door, it tells them the door is locked
 // and to keep looking"). Standing in front of a door that doesn't open by itself (a patient room's, the break room's
-// while it's still locked, a utility room's in the basement) fills the bar; stepping away cancels it. A door just
-// checked isn't checked again until you've stepped away from it. Each shows the door's number (H-427, B-316: the
-// plaques are small to read on a phone in the dark; the directory board at the start gives the break room's).
+// while it's still locked, a utility room's in the basement, a psych ward room's upstairs) fills the bar; stepping
+// away cancels it. A door just checked isn't checked again until you've stepped away from it. Each shows the door's
+// number (H-427, B-316, U-512: the plaques are small to read on a phone in the dark; the directory board at the start
+// gives the break room's).
 const CHECK = 1.0;          // s (user, 2026-12-08: 1.5 at first, then "make it last one second")
 const FRONT = 1.2;          // m from the door's face to the player's middle (the capsule keeps it 0.35 m off)
 const SIDE = 0.1;           // m past the door's edges that still counts as in front of it

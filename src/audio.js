@@ -5,15 +5,24 @@
 //  the player  footsteps (a random take, never the last two, a little pitch and gain), landing, breathing: the
 //              running breath builds the longer you run (its heavy end loops), a calm breath when you stop
 //  rooms       reverb: hallways 1.3 s, basement 4 s and dark, the pool wing 3.2 s and bright
-//  doors       a locked door's handle rattled (synthesised): a patient room's latch, a utility room's heavy steel
+//  doors       a locked door's handle rattled (synthesised): a patient room's latch, a utility room's heavy steel, a
+//              psych ward room's steel door on a heavy lever latch
+//  music       music.js: the user's two tracks, one after the other, ducked under the pager's tones and the death card
 //  refusals    (synthesised) a clipboard picked up, thrown, clattering, hitting the pager (a thwack and its tones
 //              glitching out while it's stunned); the pager exploding; a warm chord when you've won
+//  cheering    the user's "Kids Cheering" (SW_Cheer.m4a) the moment you're in the break room
 import * as THREE from 'three';
+import { Music } from './music.js';
 
-const FILES = ['SW_Pager_Far', 'SW_Pager_Near', 'SW_Breath_Run', 'SW_Breath_Idle',
+const FILES = ['SW_Pager_Far', 'SW_Pager_Near', 'SW_Breath_Run', 'SW_Breath_Idle', 'SW_Cheer',
   ...[1, 2, 3].map((i) => `SW_Land_0${i}`),
   ...Array.from({ length: 10 }, (_, i) => `SW_Step_Run_${String(i + 1).padStart(2, '0')}`),
   ...Array.from({ length: 8 }, (_, i) => `SW_Step_Walk_${String(i + 1).padStart(2, '0')}`)];
+
+// the cheering when you've won (cheer()): the user's file peaks at -0.6 dBFS, so -3 dB; and how long the music ducks
+// under it (it's 5 s, the last 0.7 s silent)
+const CHEER = 0.7;
+const CHEER_LEN = 4.3;
 
 // the running breath's level (user, 2026-12-08: "lower the breathing volume a little bit": 0.8 then, -3 dB now);
 // the calm breath follows it
@@ -55,12 +64,15 @@ function noise(ctx, seconds) {
 
 // a locked door's handle tried: a few quick clacks (the latch against its keeper, the leaf knocking in its frame), each a
 // noise burst through resonant bandpasses (the metal's modes) over a low knock, with a short ring of the hardware. A
-// patient room's lever is light and quick; a utility room's steel door lower, slower and clunkier
+// patient room's lever is light and quick; a utility room's steel door lower, slower and clunkier; the psych ward's
+// (upstairs) between them: a steel leaf like the utility rooms' on a heavy lever latch, a little brighter and quicker
 const DOORS = {
   patient: { modes: [[900, 8, 0.6], [1900, 14, 1], [3100, 22, 0.7], [4700, 28, 0.3]], ring: [2600, 0.05],
     knock: [240, 0.04, 2.2], hits: [3, 5], gap: [0.04, 0.05], burst: 0.022, gain: 0.55 },
   utility: { modes: [[430, 7, 1], [800, 12, 0.8], [1400, 16, 0.5], [2400, 20, 0.25]], ring: [610, 0.16],
     knock: [110, 0.1, 2.8], hits: [2, 3], gap: [0.08, 0.08], burst: 0.045, gain: 1.1 },
+  ward: { modes: [[560, 7, 1], [1150, 12, 0.85], [2000, 16, 0.55], [3300, 22, 0.25]], ring: [900, 0.12],
+    knock: [130, 0.09, 2.6], hits: [2, 4], gap: [0.06, 0.07], burst: 0.038, gain: 0.95 },
   // the break room's door unlocking: the latch drawn back, then the handle (two clacks, a heavier knock)
   unlock: { modes: [[700, 8, 0.7], [1500, 12, 1], [2600, 18, 0.6]], ring: [1800, 0.08],
     knock: [180, 0.08, 3.0], hits: [2, 2], gap: [0.11, 0.02], burst: 0.03, gain: 0.6 },
@@ -111,16 +123,22 @@ export function rattle(ctx, dest, noiseBuf, kind, when) {
 export class Sound {
   async init() {
     const ctx = this.ctx = new AudioContext();
+    this.master = ctx.createGain();
+    this.master.gain.value = 0.9;
+    this.master.connect(ctx.destination);
+    // the music first, while this is still inside the tap or click that started it (iOS)
+    try {
+      this.music = new Music(ctx, this.master);
+    } catch (e) {
+      console.warn('music:', e);
+    }
+    this.musicDuck = 0;         // ctx time until which the death card holds it down
     this.buf = {};
     await Promise.all(FILES.map(async (f) => {
       const data = await fetch(`${import.meta.env.BASE_URL}assets/audio/${f}.m4a`).then((r) => r.arrayBuffer());
       this.buf[f] = await ctx.decodeAudioData(data);
     }));
     this.loop = await fetch(import.meta.env.BASE_URL + 'assets/audio/SW_Breath_Run.json').then((r) => r.json());
-
-    this.master = ctx.createGain();
-    this.master.gain.value = 0.9;
-    this.master.connect(ctx.destination);
     // rooms: a dry path and three reverbs, faded by where the player is
     this.bus = ctx.createGain();
     this.bus.connect(this.master);
@@ -291,6 +309,34 @@ export class Sound {
     });
   }
 
+  // you won, the moment you're in the break room (user 2026-12-10: their "Kids Cheering - Sound Effect (HD)", kept in
+  // source/sfx/, SW_Cheer.m4a its AAC copy): in your ears, not placed in the room, the music ducked under it
+  cheer() {
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.02;
+    this.stopCheer();
+    const s = ctx.createBufferSource();
+    s.buffer = this.buf.SW_Cheer;
+    const g = ctx.createGain();
+    g.gain.value = CHEER;
+    s.connect(g).connect(this.master);
+    s.start(t);
+    s.onended = () => { if (this.cheering?.s === s) this.cheering = null; };
+    this.cheering = { s, g };
+    this.musicDuck = Math.max(this.musicDuck, t + CHEER_LEN);
+  }
+
+  // a new run before it's done (back out in the hallway, R): it fades out, the music comes back
+  stopCheer() {
+    const c = this.cheering;
+    if (!c) return;
+    const t = this.ctx.currentTime;
+    c.g.gain.setTargetAtTime(0, t, 0.08);
+    c.s.stop(t + 0.5);
+    this.cheering = null;
+    this.musicDuck = Math.min(this.musicDuck, t);
+  }
+
   unlock() { rattle(this.ctx, this.bus, this.noise, 'unlock', this.ctx.currentTime + 0.005); }
 
   // dispatched: the pager's alert right in your ears for secs, fading out with the card; its own loops and the
@@ -310,6 +356,7 @@ export class Sound {
     s.stop(t + secs + 0.05);
     this.pagerOut.gain.cancelScheduledValues(t);
     this.pagerOut.gain.setTargetAtTime(0, t, 0.03);
+    this.musicDuck = t + secs;
     this.pagerOut.gain.setTargetAtTime(1, t + secs, 0.3);
     if (this.breath) {
       smooth(this.breath.g.gain, 0, ctx, 0.08);
@@ -343,6 +390,11 @@ export class Sound {
     else smooth(this.pagerFx.gain, 1, ctx, 0.15);
     smooth(this.far.gain, Math.sin(k * Math.PI / 2) * farCurve(d) * 0.55, ctx);
     smooth(this.near.gain, Math.cos(k * Math.PI / 2) * 0.55, ctx);
+    // the music: down as the pager's tones get loud (all the way by the time it's ~7 m off in sight), and under the
+    // death card
+    const tones = pg.gone ? 0 : (Math.sin(k * Math.PI / 2) * farCurve(d) + Math.cos(k * Math.PI / 2)) *
+      (this.occlGain.gain.value > 0.5 ? 1 : 0.15);
+    this.music?.update(ctx.currentTime < this.musicDuck ? 1 : tones / 0.85);
     if (d < RANGE) {
       const dir = c.clone().sub(p);
       const ray = new THREE.Raycaster(p, dir.normalize(), 0, d - 0.9);

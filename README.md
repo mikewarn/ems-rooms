@@ -45,6 +45,12 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   wing, for the reverb). An older `layout.json` with one fixed `break_door` (the room in `level.glb`) still works.
 - `pager.glb`, `layout.json`, the textures (web sizes) and the sounds (AAC). The basement's concrete is generated
   here: the Poly Haven scans the Unreal level uses aren't on this Mac or on anubis any more.
+- `stretcher.glb`: `npm run stretcher` (`tools/export_stretcher.py`, ~2 s), apart from `npm run export`: the Unreal
+  project's `Asset Drop/Models/Stretcher/Stretcher.glb` (read only), welded, then collapse-decimated to 10 % (80 k
+  triangles to 8 k; welding first keeps thin parts that an unwelded collapse cracks below ~16 %), its shading split
+  again at 40 deg and its UVs box-mapped again (10 cm), the grain normal map at 256 px, Draco: 0.27 MB. Checked
+  rendered beside the source from the player's eye at 1.5, 3 and 6 m: alike; closer than ~1 m the tyres and the side
+  rails' top bars are a little faceted and the rails' shallow panel lines are gone (`RATIO = 0.12` if that matters).
 
 ## What it does, against the Unreal level
 
@@ -89,6 +95,46 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
   it's going. Touching it (within 0.7 m of its axis) kills you: the controls stop, the picture drains to dark red,
   "YOU'VE BEEN DISPATCHED." over its alert tone, and 3.5 s later you're back at the start in a new run, it somewhere
   new.
+- Signs' lettering (`src/signs.js`, user 2026-12-10, a quality check on the signs: "ELOPEMENT RISK" read
+  "ELOPEMEN  R SK", whole letters missing, the rest in dashes). It was font-curve geometry from Blender; with no
+  antialiasing, any stroke thinner than a pixel fell between pixel centres and vanished, which happens a metre or two
+  off at the 50-60 % resolution the game drops to on a slow machine or a phone. Now `text_raw` into a builder with a
+  `texts` list records the lettering instead (text, slot, the middle of its face, facing, size, Blender's width and
+  height): the static signs in layout.json's `texts` (1,214: room numbers, wall and hanging signs, labels, the
+  stairwells' signs, depth marks, EMERGENCY EXIT), the moving fixtures' in `part_texts`, in their own frames (EXIT on
+  the exit leaves, EMS CREW ONLY on the break room's leaves, its two signs). The game draws every character used (42)
+  once into a 1024 px atlas (bold sans, white on black; its mipmaps and anisotropy smooth it at any size), lays each
+  text out as Blender did (lines 0.9 x size apart, caps 0.7 x size, shrunk to its width if the font runs wider) as a
+  quad a character over its plate (alpha-blended, a polygon offset), one mesh per storey and ink: 10 draw calls, ~16k
+  triangles for all of it; a fixture's ride on it (world.js `meshes()`). level.glb lost ~1 MB of letter geometry.
+  Checked at 60 % and 50 % resolution: that sign, room numbers, hanging, stairwell, basement, ward and SECURE UNIT
+  signs, the depth marks, EXIT, the break room's sign and its door's paper (swinging with it).
+  The same day (user: upstairs, by the stairwell nearest the start, the signs were "hanging a bit off the wall into
+  the hallway"): the warnings either side of each lane-U doorway were put 1.5 m along the side wall whatever its
+  length; by A's stairwell a side hallway opens 1.85 m along, so the 0.92 m plate ran ~0.1 m past the corner into the
+  air. `doorway_signs` keeps them on their stretch of wall now (0.3 m off the doorway's corner, 0.15 m off the far
+  end, narrower if it's short). Checked in the game: rays just past both ends of every one of the 1,204 wall-mounted
+  texts find the wall behind them.
+- Running speed (user 2026-12-10: "the player isn't running at full speed when I use the keyboard"), two causes:
+  - the main loop capped a frame at 1/20 s, so under 20 fps the whole game ran slow (at 12 fps the player covered
+    3.15 m/s). Now (main.js) a frame's real time, to 0.25 s, is played out in steps of 1/30 s at most for what moves
+    and collides (the player, the pager, the doors, the clipboards); the rest once a frame. Checked with a stall
+    added to every frame: 5.2 m/s at 60, 21 and 12 fps.
+  - walking was Shift's keydown without its keyup: a Shift let go while the browser wasn't listening (a Cmd+Shift+4
+    screenshot) left the player walking. Shift is now each key or mouse event's `shiftKey`; held keys are let go on
+    blur, a hidden page, and Cmd's keyup (a Mac sends no keyup for keys released while Cmd is down).
+  The Browser pane, hidden, throttles any page that works hard to 1 fps: speed tests need it showing.
+- The start screen (index.html `#overlay`; user 2026-12-10, before pushing: the tagline under the title, the controls
+  last, "a color pallet and style that compliments" the Burnout Badge Co logo, then "a little more dark and creepy,
+  keep the same colors"): the logo's navy #142040, slate #455d88, red #b14b4b and white (sampled from it) over a
+  near-black navy, film grain, scan lines, a vignette. Its title is an SVG (`tools/make_title.py` prints it and the
+  stars): block stencil letters drawn by hand (7 glyphs, cut like the logo's lettering, the same on every device,
+  no font to fetch), outlined like the logo's (a fill, a clear line, an outline: an SVG mask), the paint chipped,
+  rough-edged and stained (an SVG filter), flickering now and then like the hallways' lights. Under it the tagline
+  in a banner like the logo's "BURNOUT IN STYLE" ribbon with its wings, a red LED blinking before "CALLS ARE
+  PENDING."; the objective, the coffee line, a red button with a breathing glow; the controls as key caps. Reduced
+  motion stops the grain, flicker, LED and glow. Checked on a desktop, a phone upright (375 x 812) and sideways
+  (740 x 360: the stars and the coffee line drop out under 440 px tall), tapping in.
 - Door check, on every device (`src/doorcheck.js`, user 2026-12-08; computers too since the user's "bring that back
   and make it last one second"): stand in front of a door (within 1.2 m of it, facing it or not) and a bar fills for
   1 s under "CHECKING" and the door's number. The break room's door: "UNLOCKED", a click, and it swings open into the
@@ -98,8 +144,11 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
 - REFUSAL clipboards (`src/refusals.js`, user 2026-12-09: "a clipboard with text that says 'refusal' on the top...
   no more than 3... randomly distributed across the map that float in the middle of the hallway for the player to pick
   up, and they can use a throw button to throw it at the pager" to stun it "for a brief amount of time"). Each run, 3
-  of them over the middle of hallways (the pager's nav rectangles, not in a pool), at least 12 m from the start and
-  22 m apart, upstairs or in the basement, 1.15 m up, bobbing and turned to face you, the form glowing a little so it
+  of them over the middle of hallways (the pager's nav rectangles, not in a pool): one near the start (user
+  2026-12-10: "Have a refusal form spawn somewhere near the player when the game starts": one of the three, to keep
+  "no more than 3"; `nearSpot`: 3-6 m from it over hallway A, in sight of your eyes there, a turn left or right, since
+  the start faces the directory board across A), the other two at least 12 m from the start and 22 m apart, on any
+  storey, 1.15 m up, bobbing and turned to face you, the form glowing a little so it
   shows in the dark. A letter-size hardboard clipboard with a steel clip, drawn in three.js (no Blender mesh), the form
   a canvas: REFUSAL / OF TREATMENT AND / OR TRANSPORT, the fields, the small print, the signature lines. Walk into one
   to pick it up (a tip the first time); you can carry all three, one shows in your right hand, the count under the
@@ -110,13 +159,68 @@ npm run export       # Blender headless: the level ~5 s, then the assets ~5 s ->
 - Winning (user 2026-12-09: "if the player finds the break room and enters it, the pager explodes and a message pops
   up saying they won the game, with an option to restart it"): well inside the break room (past its doorway), the
   pager blows up wherever it is (`src/effects.js`: a flash from its own glow light, a soft fireball, embers, shards of
-  its housing bouncing on the floor, smoke; a boom duller with distance, the floor shaking under you); 1.7 s later the
-  card: YOU WON, "You made it to the EMS break room. The pager won't be paging anyone tonight.", the run's time, PLAY
-  AGAIN (or R) for a new run. On a computer the mouse is freed to click it.
+  its housing bouncing on the floor, smoke; a boom duller with distance, the floor shaking under you); 1.7 s later
+  YOU WON plays over the view (user 2026-12-10: "let them be able to walk around in it, and they can restart the game
+  by returning to the hallway. There should still be some kind of You Won animation"; `showWon` in main.js): the
+  title lands from big and blurred, glowing and pulsing, "You made it to the EMS break room. The pager won't be paging
+  anyone tonight.", the run's time and "look around. Step back into the hallway to play again" rise in after it;
+  after 6 s it fades into a banner at the top (`#wonbar`: YOU WON, the time, back to the hallway to play again). The
+  card never takes the mouse or the touch controls: you walk round the room the whole time. Back out of its door
+  into the hallway (`world.leftBreakRoom`: your middle 0.4 m past the door's line), black and a new run; R (or ↻)
+  any time. There's no PLAY AGAIN button any more. As you enter the room, with the boom, the user's cheering (user
+  2026-12-10: "Have this sound effect play when the player enters the EMS room as well": their "Kids Cheering -
+  Sound Effect (HD) 4.mp3", kept in `source/sfx/`; `public/assets/audio/SW_Cheer.m4a` its AAC copy, 160 kb/s, made
+  with `afconvert -f m4af -d aac@44100 -b 160000` from a WAV decode; `sound.cheer()`): in your ears, -3 dB (the
+  file peaks at -0.6 dBFS), the music ducked under it for 4.3 s; leave the room before it's done and it fades out
+  with the new run (`sound.stopCheer()`).
 - Sound: the pager's page / alert crossfade by distance (25 m range: user 2026-12-08, it was the Unreal level's 16),
   muffled through walls and floors; footsteps, landing, breathing (the running breath gets heavier the longer you run,
   and stays heavy for a while after; 3 dB down since the user's "lower the breathing volume a little bit");
   hallway / basement / pool reverb.
+- Music (`src/music.js`, user 2026-12-09: "add those two songs as background music"): their two tracks, Fear in the
+  Cemetery and House of Spirits (`public/assets/audio/music/*.m4a`, from the WAVs in `source/music/`), one after the
+  other for ever from a random one, crossfaded over 4 s, streamed (`<audio>` into Web Audio, not decoded whole). Ducked
+  under the pager's tones as they get loud and under the death card. M, or the ♪ button on a touch screen, turns it
+  off and on (kept in `localStorage` `emsrooms.music`).
+- Stretchers to jump over (user 2026-12-10: "a stretcher model that i would like to use as an obstacle the player has
+  to jump over ... spawn in random locations in the hallway ... The pager will just hover over it";
+  `src/stretchers.js`). Each run, 14-16 on each storey, at random (user: "We dont need a crazy amount of
+  stretchers", "we can have like two or three per hallway": read as per floor; then "Lets add some more
+  stretchers": 4 or 5; then "closer to 15 stretchers per floor. Make sure they spawn in different locations each
+  game": `PER_STOREY`), and none within 3 m of the last game's while the storey can fit them that way (`PREV`; the
+  last game's are kept in localStorage `emsrooms.stretchers`, so a reload's differ too), each laid across a
+  hallway 2.2-2.65 m wide (it's 2.02 m long, so there's no way round it): on a straight stretch (no junction within
+  1.6 m, walls both sides by rays), never blocking a door (user: "make sure it wont block any doors": floor clear
+  along the hallway between it and the edge of every door on either wall or the end wall: 1.2 m at the exit doors,
+  whose leaves swing out (`FROM_DOOR`), 0.3 m at the rooms' (`FROM_ROOM_DOOR`: you can still stand right in front
+  of one to check it; 1.2 there left too few places for ~15 a storey: most of a hallway is near a door)), lit (a
+  lit fixture within 12 m that sees it), 14 m or more from the start and 14 m from each other (less where a storey
+  can't fit them), with
+  room overhead (layout.json's `low_cm`: soffits, hanging signs, pipes, strip lights: 2.4 m for the pager over it,
+  2.75 m clear over its middle for your jump). Its shape is measured from the model on load (its highest surface
+  over each 5 cm square): the player collides with a box per 10 cm slice to that slice's height (in the run
+  collider; head end 0.47 m, backrest 0.93, the middle 0.71, foot section 0.6, U-bar 0.93); thrown REFUSALs hit
+  them too, and none floats over one. The jump is higher for them (player.js `JUMP` 6.2 m/s: 0.96 m, it was 0.68).
+  The pager goes over them (`obstacles` in world.js, refilled each run; `overhead` / `lift` / `damp` in pager.js):
+  its route and facing don't change, its height does, eased: it starts rising ~3.7 m before one, is up ~1.2 m
+  before (its bottom ~1.05 m off the floor, 10-15 cm over the stretcher whichever way it's turned) and settles over
+  ~4-5 m after; it sinks under what hangs from the ceilings (`layout.low_cm`), squeezing to 0.7 where the room is
+  tight; stunned over one, its sagging box stays clear of it. The placement keeps 2.4 m of headroom over a
+  stretcher's footprint grown 0.7 m across the hallway and 2.5 m along it (`LOW_ALONG`), so it always fits.
+  Drawn as a group of meshes each (one per material, sharing geometry and materials; a group per storey), not
+  instanced: an InstancedMesh spans its whole storey, so it's never culled, and each point light re-rendering its
+  shadow drew all ~15 of the storey six times (+6 M triangles when all the lights redrew); apart, each is culled by
+  the camera and by each light (+65 draw calls and +40 k triangles in a view with 5 in sight, +140 k triangles when
+  all the lights redraw their shadows). Every light's shadow is redrawn at a new run (`world.newRun`), since the
+  stretchers have moved.
+- A third storey, the psych ward (user 2026-12-09: "add another level on top of the existing ones", then "theme the new
+  floor ... to look like a psych ward"): Level 1, its floor 3.6 m over Level 0's, its own maze of hallways
+  (`L1_HALLS`), reached up the stairwells. Each stairwell has two lanes now, side by side behind the one exit door:
+  down to the basement on the left, up to the ward on the right, a divider between them from the first step. Two-tone
+  sea-green and cream walls, checkerboard vinyl, steel ward doors with observation windows (U-### numbers; 287, 149 of
+  them can hold the break room), flat wall signs, caged lights, convex mirrors, CCTV domes, no crash rails. Each
+  storey's meshes are drawn only while the camera can see that storey (`showStoreys` in world.js; every storey within
+  12 m of a stairwell).
 - A slow machine drops its render resolution in steps while under 40 fps. Phones and tablets start lower: 1 x pixel
   ratio, 4 real lights with 256 px shadow maps, no bloom. The view is 80 deg tall (95 across at 16:9); a phone held
   sideways (wider than 16:9) keeps 95 across, and a screen held upright opens up (at most 100 deg tall) to keep ~65
@@ -127,8 +231,76 @@ dying (reaching the break room is only a place the pager can't follow into).
 
 ## Status and handoff
 
-Kept current for whoever picks this up next (another agent or a person). Last updated 2026-12-08. The work below is
-committed and pushed to https://github.com/mikewarn/ems-rooms (`main`), which publishes it (see Publish).
+Kept current for whoever picks this up next (another agent or a person). Last updated 2026-12-10. Everything here
+is committed and pushed to https://github.com/mikewarn/ems-rooms (`main`), which publishes it (see Publish), up to
+the 2026-12-10 push (the psych ward, the music, the stretchers, the signs' lettering, the running speed, the start
+screen in the logo's colours); anything newer says so.
+
+Done (2026-12-09 and 2026-12-10; committed and pushed 2026-12-10):
+- The psych ward upstairs and the music (see What it does), by an agent session that ended before writing this up.
+  Its state when picked up: the code built, `npm run level` + `npm run assets` reproduced `public/assets/` byte for
+  byte, the ward loaded with no console errors. `source/` (the user's source audio: the
+  two music WAVs, 37 MB, and the cheering's MP3) is in `.gitignore`: the game loads the m4a copies
+  (`public/assets/audio/music/`, `SW_Cheer.m4a`).
+- Fixed: the player couldn't get from Level 0's landing into the up lane (user: "i cant walk my player through the
+  opening to go upstairs"; both stairwells). Through the exit door you're in the down lane's line and turn right
+  across the landing; the landing was 0.9 m deep and the two handrails on the divider's side ran 0.3 m out over it at
+  hip height, leaving 0.59 m for a 0.7 m capsule. Now `LANDING` is 1.2 m (the far landings, at the basement doorway
+  and at the ward's, are 0.68 m) and those two rails start at the first step and turn into the divider (the outer
+  rails still run on 0.3 m). Checked in both stairwells, the player stepped in code: through the door, right, up to
+  the ward's hallway; down to the basement and back; from the ward down, left across the landing and out the door.
+- Fixed: the pager's edges clipping through walls (user: "if we can fix the pagers edges clipping through walls").
+  It's 1.17 m across its face, 0.64 m deep, 2 m tall, no collision, and it steered between the middles of `nav_cm`'s
+  rectangles: it cut corners and couldn't fit face-on through the 1 m doorways or the 1.2 m stair lanes. Now
+  `src/pager.js` keeps its whole box inside the rectangles with a margin off the walls, goes straight through
+  openings and turns edge-on in them, faces only along the flights in a stairwell, backs off for room when it has
+  to turn, rises over the steps and sinks under door heads (floor and ceiling measured along every narrow rectangle
+  on load, ~0.2 s), and goes round the pool hall's ladder (see its header). `world.js` passes it the collider. The
+  up flights' signs hang at 3.05 m now (make_level.py; at 2.46 the pager had to shrink under them). Measured with
+  `tools/pager_harness.js` (120 simulated chases, every storey and stairwell): before, 39 % of frames had its box in
+  a wall, up to 30 cm, and up to ~1 m into steps and door heads; now 120/120 arrive (~3 % slower: no wall corners
+  cut), its whole box at most 3.5 mm into anything, it never shrinks; one chase the test started inside the ladder
+  (spawn() never does) got out through it. ~0.05 ms a frame. Still: its glow light shines through walls.
+- The exit doors swing open for the pager (user: "Yes, add that"; it used to pass through their shut leaves):
+  `pager.pushDoors(world.doors)` each frame before the closer (main.js; the exit doors carry `exit`, world.js). A leaf
+  in its way turns out of it, away from the side it came in from (decided when it first reaches the leaf, so the leaf
+  doesn't flip mid-doorway): into the stairwell going in, into the hallway coming out; the closer brings it back after.
+  Checked through both stairwells' doors both ways, and A's into the down lane: the leaf's middle line kept 5.8 cm or
+  more off its outline (the leaf is 4.5 cm thick), opening to 81-86 deg, never at its 88 deg stop. The break room's
+  door doesn't swing for it (it never goes in).
+- Fixed (2026-12-10, user: "some weird lines on the doors that extend from the bottom to the top of the doors with
+  windows"): the windowed leaves (SM_PatientLeaf, SM_RoomLeaf, SM_WardLeaf, SM_WardRoomLeaf) were each four bevelled
+  boxes round the window, and each box's 3 mm bevel left a groove the leaf's whole height either side of it. Now one
+  slab with a real opening, on one grid of corners (`holed_slab` in make_level.py; `slab()` in build() for the ones
+  built on a wall run). Checked in the game, lit close up: a patient door, a ward door, and the break room's
+  swinging leaf behind each kind (H-105, U-824): no lines, the window's edges clean, the room showing through.
+- Done (2026-12-10): the stretchers (see What it does). Checked: the web copy; the placement (at
+  14-16 a storey, 40 runs: every storey got 14-16, 45 a run, a new run ~40 ms, none within 3 m of the last run's,
+  12 m apart at least, every door's clearance kept over ~35,000 door checks (exit 1.2 m, rooms 0.3 m); earlier
+  counts likewise); the collision (every one of a run blocks
+  its hallway: running or sliding along one, anywhere across, you stop against it); the jump (with the 8 k model,
+  22 stretchers over 3 runs, 20 trials each, both ways, at the middle, 0.6 m either side and against each wall:
+  every jump over, nothing past without one; at a run anything from 0.8 to 2.3 m before works; a walking jump lands
+  on it, and you walk off); the decimated model's look (a helper agent, see `stretcher.glb` above); the pager over
+  them (a helper agent: 120 random chases and 1,326 crossings in `tools/pager_harness.js` (`pt.cross`, `batch2` /
+  `summary2`): 0 into a stretcher, 0 into what hangs overhead (before: 0.64 m into stretchers, 0.105 m into the 2.3 m
+  signs), walls 1.2 mm at most, every chase arrives, its plan position frame for frame the same as without
+  stretchers; then checked apart from the harness: 60 crossings over 4 runs, the drawn mesh (turned, tilted,
+  squeezed) against every cell: 0 hits, all arrived (3.1 s at most), height change 1.5 cm a frame at most; again at
+  4 or 5 a storey: 54 crossings, 0 hits against any stretcher near it, all arrived; at 14-16: one run's 42
+  stretchers, 504 jump / block trials all right, 76 pager crossings, 0 hits). The win (2026-12-10): in the room the
+  title plays and settles into the banner, you walk round the room (2.9 m in a test), out of the door black and a
+  new run (back at the start, a new break room, the pager back, none of the 43 new stretchers within 3 m of the
+  old); R from the room likewise; on a 375 x 812 phone the controls stay, the banner under the top buttons in two
+  lines. The start's REFUSAL: 100 runs,
+  always found, 3.1-5.9 m from the start, never out of sight; running at it from the start picks it up in 0.7 s.
+  Known, old: the pager's height pops 0.13-0.23 m in one frame under the stairwell doors' heads (the door-head
+  clamp in `vertical()`; could be fed into the same eased lift). Testing gotcha: `pager.stun(huge)` makes `pose()`'s
+  sag formula blow up (it assumes s <= STUN): `pager.center` goes kilometres up; the game only stuns for STUN.
+- Testing tip: the browser pane throttles a hidden page to 1-3 fps, so timed key holds barely move the player. Step it
+  in code instead: `const { updateDoors } = await import('/src/player.js')`, then per step `__game.player.update(1/60)`
+  and `updateDoors(__game.world.doors, 1/60)` with `player.keys.KeyW = true` and `player.yaw` set (-π/2 faces +x).
+  `__game.world.pager.stun(99999)` keeps the pager from ending the run.
 
 Done (2026-12-08):
 - The level is built here, in Blender (`tools/make_level.py`, `meshkit.py`, `break_room.py`), forked from the Unreal
@@ -177,7 +349,7 @@ Done (2026-12-09):
   into the pager 7 m off: stunned 4 s, standing still, then chasing again; a throw into a wall landed and was picked
   up again; the explosion seen from 5 m (flash, fireball, shards, shake); walking into the break room (H-911) blew it up
   and brought up the card; PLAY AGAIN gave a new run (another break room, the pager back, three new clipboards). On
-  a 375 x 812 phone (`?touch`): THROW ×2 over JUMP, a press threw one, the card over hidden controls, PLAY AGAIN.
+  a 375 x 812 phone (`?touch`): THROW ×2 over JUMP, a press threw one, the card over hidden controls, PLAY AGAIN. (That card and its button were replaced 2026-12-10: see Winning.)
   No console errors; `npm run build` passes. Not heard here: the new sounds.
 
 Done (2026-12-08, after the board):

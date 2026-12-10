@@ -11,7 +11,9 @@ const RUN = 5.2;
 const WALK = 1.9;
 const SWIM = 2.6;
 const GRAVITY = -20;
-const JUMP = 5.2;
+// m/s up: a 0.96 m jump (user 2026-12-10: the stretchers, stretchers.js, to jump over: their middle is 0.71 m high,
+// their ends 0.93; it was 5.2, 0.68 m); the capsule's top 2.76 m up at its height, under the 2.8 m ceilings
+const JUMP = 6.2;
 const SUBSTEPS = 5;
 
 const DOOR_STOP = THREE.MathUtils.degToRad(88);
@@ -39,9 +41,25 @@ export class Player {
     this.onLocked = null;     // walked into a locked door (its kind)
     this.rattleIn = 0;
     this.bob = 0;
-    addEventListener('keydown', (e) => { this.keys[e.code] = true; });
-    addEventListener('keyup', (e) => { this.keys[e.code] = false; });
+    // Shift (walk) is read from every key and mouse event's own shiftKey, not from its key's down / up: a Shift
+    // released while the browser isn't listening (user 2026-12-10, "isn't running at full speed": Cmd+Shift+4 for a
+    // screenshot takes the keys away) left the player walking. Held keys are let go when the window loses focus,
+    // and when Cmd comes up (a Mac sends no keyup for keys released while Cmd is down)
+    this.shift = false;
+    const release = () => {
+      for (const c in this.keys) this.keys[c] = false;
+      this.shift = false;
+    };
+    addEventListener('keydown', (e) => { this.keys[e.code] = true; this.shift = e.shiftKey; });
+    addEventListener('keyup', (e) => {
+      this.keys[e.code] = false;
+      this.shift = e.shiftKey;
+      if (e.key === 'Meta') release();
+    });
+    addEventListener('blur', release);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
     dom.addEventListener('mousemove', (e) => {
+      this.shift = e.shiftKey;
       if (document.pointerLockElement !== dom) return;
       this.turn(e.movementX * 0.0022, e.movementY * 0.0022);
     });
@@ -70,7 +88,7 @@ export class Player {
     const k = this.keys;
     let fwd = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0);
     let side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
-    let walk = k.ShiftLeft || k.ShiftRight;
+    let walk = this.shift;
     const push = Math.hypot(this.stick.x, this.stick.y);
     if (push > STICK_DEAD) {
       fwd = this.stick.y;

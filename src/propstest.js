@@ -7,7 +7,7 @@
 //    sticks out into the hallway);
 //  - on the ceilings, 0.6 m apart where no wall is near: the dome (it hangs from its origin, as a ceiling prop would).
 // Neighbours get different kinds, so every tile has every kind (the most draw calls).
-// Found by rays from a grid at hand height over both storeys: a floor under the point and a ceiling over it, then a
+// Found by rays from a grid at hand height over every storey: a floor under the point and a ceiling over it, then a
 // wall within reach whose face looks back along the ray (the hallway's side of it).
 // three.js comes from world.js (THREE in the call), not imported here: an import would split three into its own chunk
 // in the build, for every page load.
@@ -25,7 +25,8 @@ export function propsTest(arg) {
   return ({ THREE, layout, parts, bvh }) => {
     const t0 = performance.now();
     const box = bvh.getBoundingBox(new THREE.Box3());
-    const floors = [0, (layout.basement?.floor_cm ?? -360) / 100];
+    const floors = layout.storeys ? layout.storeys.map((s) => s.floor_cm / 100)
+      : [0, (layout.basement?.floor_cm ?? -360) / 100];
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => new THREE.Vector3(x, 0, z));
     const ray = new THREE.Ray();
     const cast = (o, d, far) => {

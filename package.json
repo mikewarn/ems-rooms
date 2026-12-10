@@ -7,6 +7,7 @@
     "export": "npm run level && npm run assets",
     "level": "node tools/blender.mjs tools/make_level.py",
     "assets": "node tools/blender.mjs tools/export_level.py",
+    "stretcher": "node tools/blender.mjs tools/export_stretcher.py",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"

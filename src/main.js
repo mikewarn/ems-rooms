@@ -84,7 +84,8 @@ const go = document.getElementById('go');
 // loaded only then)
 const propsTest = params.has('propstest') ? (await import('./propstest.js')).propsTest(params.get('propstest')) : null;
 const world = await loadWorld(scene, (f) => { go.textContent = `Loading… ${Math.round(f * 100)}%`; },
-  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest, lockBreakDoor: true });
+  { ...(TOUCH ? { realLights: 4, shadowSize: 256 } : {}), propsTest, lockBreakDoor: true,
+    anisotropy: renderer.capabilities.getMaxAnisotropy() });
 const player = new Player(camera, world, renderer.domElement);
 const sound = new Sound();
 let soundReady = null;
@@ -153,13 +154,14 @@ overlay.addEventListener('click', async () => {
 });
 document.addEventListener('visibilitychange', () => { if (TOUCH && document.hidden && playing) setPlaying(false); });
 document.addEventListener('pointerlockchange', () => {
-  if (wonAt >= 0) return;     // the win card's up: no pause overlay, the sound plays on
   const locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
   if (!locked) go.textContent = 'Click to continue';
   if (sound.ctx) locked ? sound.ctx.resume() : sound.ctx.suspend();
 });
 
+// the reverb by where the player is: the hallways' on Level 0, on the stairs and upstairs (the psych ward); below
+// Level 0's floor the basement's, or the pool wing's in it
 function room(p) {
   const w = world.wing;
   if (p.y > -0.5) return 'hall';
@@ -196,9 +198,12 @@ function die() {
 function restart() {
   if (diedAt >= 0) return;
   wonAt = -1;
+  leaving = false;
   shake = 0;
   document.body.classList.remove('won');
-  for (const a of wonCard.getAnimations()) a.cancel();
+  for (const a of wonCard.getAnimations({ subtree: true })) a.cancel();
+  for (const a of wonBar.getAnimations()) a.cancel();
+  sfx(() => sound.stopCheer());
   player.respawn();
   world.newRun();
   refusals.newRun(player.pos);
@@ -209,47 +214,78 @@ function restart() {
 }
 
 // the break room reached (user, 2026-12-09: "if the player finds the break room and enters it, the pager explodes
-// and a message pops up saying they won the game, with an option to restart it"): wherever it is, it blows up (the
-// boom, the floor shaking under you); then the card, and the pointer's freed to click PLAY AGAIN
+// and a message pops up saying they won the game, with an option to restart it"; then, 2026-12-10: "let them be able
+// to walk around in it, and they can restart the game by returning to the hallway. There should still be some kind of
+// You Won animation"): wherever it is, it blows up (the boom, the floor shaking under you); then YOU WON plays over
+// the view (#won: it lands, glowing, the lines after it) while you go on walking round the room, and after WON_HOLD
+// settles into a banner at the top (#wonbar). Back out of the door into the hallway: black, and a new run (R too)
 const WIN_CARD = 1.7;       // s from the explosion to the card
+const WON_HOLD = 6;         // s the card stays before it settles into the banner
 const wonCard = document.getElementById('won');
+const wonBar = document.getElementById('wonbar');
 let wonAt = -1;             // performance.now() of the win, or -1
+let leaving = false;        // out of the room after the win: going black for the new run
 let runStart = 0;           // t at the run's start
 let shake = 0;              // m, dying away
-const shakeAt = new THREE.Vector3();
 function win() {
   wonAt = performance.now();
-  player.vel.set(0, 0, 0);
-  player.moving = 0;
-  touch && touch.reset();
   doorCheck && doorCheck.reset();
   // the card first, so nothing after can keep it away (user, 2026-12-09: the pager blew up and no card came: the
   // explosion's sound threw before this was set)
   const secs = Math.round(t - runStart);
-  document.getElementById('wontime').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  document.getElementById('wontime').textContent = time;
+  document.getElementById('wonbartime').textContent = `FOUND IN ${time}`;
   const at = wonAt;
   setTimeout(() => {
     if (wonAt !== at) return;
     document.body.classList.add('won');
-    fade(wonCard, [{ opacity: 0 }, { opacity: 1 }], 900);
+    showWon();
     sfx(() => sound.win());
-    if (!TOUCH && document.pointerLockElement) document.exitPointerLock();
   }, WIN_CARD * 1000);
   const c = world.pager.center.clone();
   const d = c.distanceTo(camera.position);
   fx.explode(c, world.pager.pos.y, world.pager.glow);
   world.pager.explode();
   sfx(() => sound.explode(d));
-  shakeAt.copy(camera.position);
+  sfx(() => sound.cheer());     // (user 2026-12-10: their cheering, as you enter the room)
   shake = 0.09 * THREE.MathUtils.clamp(1 - d / 45, 0.3, 1);
+}
+// YOU WON: the darkening comes in, the title lands from big and blurred, glowing; the lines rise in after it; it
+// pulses; after WON_HOLD it all fades and the banner drops in at the top
+function showWon() {
+  const [h2, ...lines] = wonCard.querySelectorAll('h2, p');
+  fade(wonCard, [{ opacity: 0 }, { opacity: 1 }], 600);
+  h2.animate([
+    { opacity: 0, transform: 'scale(2.2)', filter: 'blur(14px)', letterSpacing: '0.6em' },
+    { opacity: 1, transform: 'scale(0.96)', filter: 'blur(0)', letterSpacing: '0.04em', offset: 0.75 },
+    { opacity: 1, transform: 'scale(1)', filter: 'blur(0)', letterSpacing: '0.04em' },
+  ], { duration: 1200, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)', fill: 'both' });
+  h2.animate([
+    { textShadow: '0 0 0.06em rgba(255, 220, 140, 0.6), 0 0 0.4em rgba(255, 170, 60, 0.45)' },
+    { textShadow: '0 0 0.12em rgba(255, 230, 160, 0.9), 0 0 0.9em rgba(255, 170, 60, 0.75)' },
+  ], { duration: 1100, delay: 1200, direction: 'alternate', iterations: Infinity, easing: 'ease-in-out' });
+  lines.forEach((p, i) => p.animate([
+    { opacity: 0, transform: 'translateY(14px)' },
+    { opacity: p.classList.contains('time') ? 0.55 : 0.85, transform: 'none' },
+  ], { duration: 700, delay: 900 + i * 350, easing: 'ease-out', fill: 'both' }));
+  wonCard.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 900, delay: WON_HOLD * 1000, fill: 'forwards',
+    easing: 'ease-in' });
+  wonBar.animate([{ opacity: 0, transform: 'translateY(-16px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 700, delay: WON_HOLD * 1000 + 600, fill: 'both', easing: 'ease-out' });
+}
+// back out in the hallway after the win: black, then the new run (restart() brings the picture back)
+const LEAVE = 0.45;         // s to black
+function leaveRoom() {
+  leaving = true;
+  fade(black, [{ opacity: 0 }, { opacity: 1 }], LEAVE * 1000);
+  setTimeout(() => { if (leaving) restart(); }, LEAVE * 1000);
 }
 function playAgain() {
   restart();
   if (!TOUCH && !DEBUG) renderer.domElement.requestPointerLock();
   sound.ctx?.resume();
 }
-document.getElementById('again').addEventListener('click', (e) => { e.stopPropagation(); playAgain(); });
-document.getElementById('again').addEventListener('pointerdown', (e) => e.stopPropagation());
 
 // throwing a REFUSAL: the left button or F on a computer (in the game), THROW on a phone
 function throwRefusal() {
@@ -259,8 +295,26 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   if (e.button === 0 && document.pointerLockElement === renderer.domElement) throwRefusal();
 });
 
+// the music on / off (music.js): M, or the ♪ button on a touch screen; remembered (before the sound's started too)
+const MUSIC_KEY = 'emsrooms.music';
+document.body.classList.toggle('nomusic', localStorage.getItem(MUSIC_KEY) === 'off');
+function toggleMusic() {
+  let on;
+  if (sound.music) on = sound.music.toggle();
+  else {
+    on = localStorage.getItem(MUSIC_KEY) === 'off';
+    localStorage.setItem(MUSIC_KEY, on ? 'on' : 'off');
+  }
+  document.body.classList.toggle('nomusic', !on);
+  refusals.say(on ? 'MUSIC ON' : 'MUSIC OFF', 1.2);
+}
+const musicBtn = document.getElementById('music');
+musicBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+musicBtn.addEventListener('click', toggleMusic);
+
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
+  if (e.code === 'KeyM') toggleMusic();
   const inGame = DEBUG || document.pointerLockElement === renderer.domElement;
   if (e.code === 'KeyR' && wonAt >= 0) playAgain();
   else if (e.code === 'KeyR' && inGame) restart();
@@ -271,40 +325,52 @@ const timer = new THREE.Timer();
 if (DEBUG && TOUCH) setPlaying(true);
 else if (DEBUG) overlay.style.display = 'none';
 let t = 0;
+// the game's time: a frame's real time (to MAX_FRAME: past that, a stall, a hidden tab, it's lost) in steps of STEP at
+// most for what moves and collides: the player, the pager, the doors, the clipboards. (User 2026-12-10: "the player
+// isn't running at full speed": each frame was capped at 1/20 s, so every hitch over 50 ms (shadows re-rendered,
+// the props gathered again, a storey shown) lost time; at an average 24 fps the player covered 3.9 m/s, not 5.2)
+const STEP = 1 / 30;
+const MAX_FRAME = 0.25;
 renderer.setAnimationLoop((now) => {
   timer.update(now);
-  const dt = Math.min(timer.getDelta(), 1 / 20);
-  t += dt;
-  const won = wonAt >= 0;
-  const active = DEBUG || playing || won || document.pointerLockElement === renderer.domElement;
-  const dying = diedAt >= 0;
+  const frame = Math.min(timer.getDelta(), MAX_FRAME);
+  const steps = Math.max(1, Math.ceil(frame / STEP - 1e-6));
+  const dt = frame / steps;
+  const active = DEBUG || playing || document.pointerLockElement === renderer.domElement;
   renderer.info.reset();
-  if (active && !dying && !won) {
-    player.update(dt);
-    world.pager.chase(dt, player.pos);      // it hunts you (pager.js)
-    if (doorCheck) doorCheck.update(dt, player);
-    if (world.pager.touches(player.pos)) die();
-    else if (world.inBreakRoom(player.pos)) win();
+  for (let i = 0; i < steps; i++) {
+    t += dt;
+    const won = wonAt >= 0;
+    const dying = diedAt >= 0;
+    if (active && !dying && !leaving) {
+      player.update(dt);                    // (after the win too: you walk round the room)
+      if (!won) {
+        world.pager.chase(dt, player.pos);  // it hunts you (pager.js)
+        if (doorCheck) doorCheck.update(dt, player);
+        if (world.pager.touches(player.pos)) die();
+        else if (world.inBreakRoom(player.pos)) win();
+      } else if (world.leftBreakRoom(player.pos)) leaveRoom();
+    }
+    if (active) refusals.update(dt, t, player, diedAt < 0 && wonAt < 0);
+    if (active && diedAt < 0 && wonAt < 0) world.pager.pushDoors(world.doors);   // the exit doors swing open for it too
+    updateDoors(world.doors, dt);
   }
-  if (active) {
-    refusals.update(dt, t, player, !dying && !won);
-    fx.update(dt);
-  }
-  if (shake > 0) {
-    camera.position.copy(shakeAt).add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+  const dying = diedAt >= 0;
+  if (active) fx.update(frame);
+  if (shake > 0 && active) {               // (round where player.update just put the eye)
+    camera.position.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
       .multiplyScalar(shake * 2));
-    shake = Math.max(0, shake - dt * 0.09);
+    shake = Math.max(0, shake - frame * 0.09);
   }
   grade.uniforms.dead.value = dying ? Math.min(1, (now - diedAt) / 800) : 0;
-  updateDoors(world.doors, dt);
-  world.update(t, dt, camera.position);
+  world.update(t, frame, camera.position);
   const w = world.pools.find((q) => camera.position.x > q.x0 && camera.position.x < q.x1 &&
     camera.position.z > q.z0 && camera.position.z < q.z1 && camera.position.y < q.water);
   grade.uniforms.underwater.value = w ? 1 : 0;
   grade.uniforms.time.value = t;
-  if (active && sound.ready) sound.update(dt, camera, player, world, room(player.pos));
+  if (active && sound.ready) sound.update(frame, camera, player, world, room(player.pos));
   composer.render();
-  if (active) adapt(dt);
+  if (active) adapt(frame);
 });
 
 // a slow machine: drop the render resolution a step at a time while it runs under 40 fps
