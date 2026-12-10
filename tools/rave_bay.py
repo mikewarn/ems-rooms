@@ -60,7 +60,8 @@ BEAMS = [58.7 + 4.0 * k for k in range(5)]     # the ceiling's steel beams acros
 ROLLUP_W, ROLLUP_H = 3.8, 4.3
 
 SMOOTH = ["Truss", "SpeakerBox", "SpeakerGrille", "Gear", "RaveCDJ", "RaveStrobe", "RaveLens", "RaveWash", "Steel",
-          "Bollard", "ToolRed", "Chrome", "Extinguisher", "Cabinet", "StripHousing", "StripTubeOff", "Screen", "Rubber"]
+          "Bollard", "ToolRed", "Chrome", "Extinguisher", "Cabinet", "StripHousing", "StripTubeOff", "Screen", "Rubber",
+          "Cap"]
 
 
 def block_uv(p, n):
@@ -111,9 +112,131 @@ def speaker(mb, x0, x1, y0, y1, z0, z1, face_x):
     mb.bevel_box(face_x - 0.006, face_x, y0 + 0.03, y1 - 0.03, z0 + 0.03, z1 - 0.03, 0.004, "SpeakerGrille", segs=1)
 
 
+def star_of_life(mb, x, yc, zc, tip, w, mat):
+    """the Star of Life's six arms, flat on a face looking down -x at x: a hexagon in the middle (its corners where two
+    arms' edges meet, w out) and an arm out from each of its sides to tip"""
+    angs = [math.radians(90 + 60 * k) for k in range(6)]
+    inner = [(yc + w * math.cos(a + math.radians(30)), zc + w * math.sin(a + math.radians(30))) for a in angs]
+    mb.face([(x, y, z) for y, z in inner], (-1, 0, 0), mat, [(0, 0)] * 6)
+    for k, a in enumerate(angs):
+        d, n = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+        i0, i1 = inner[k - 1], inner[k]
+        o0 = (yc + d[0] * tip - n[0] * w / 2, zc + d[1] * tip - n[1] * w / 2)
+        o1 = (yc + d[0] * tip + n[0] * w / 2, zc + d[1] * tip + n[1] * w / 2)
+        mb.face([(x, *i0), (x, *o0), (x, *o1), (x, *i1)], (-1, 0, 0), mat, [(0, 0)] * 4)
+
+
+def disc_x(mb, x, yc, zc, r0, r1, mat, seg=40):
+    """a ring (r0 > 0) or a disc (r0 = 0) flat on a face looking down -x at x"""
+    for k in range(seg):
+        a0, a1 = 2 * math.pi * k / seg, 2 * math.pi * (k + 1) / seg
+        p = [(x, yc + r * math.cos(a), zc + r * math.sin(a)) for r, a in ((r1, a0), (r1, a1), (r0, a1), (r0, a0))]
+        mb.face(p if r0 > 0 else p[:3], (-1, 0, 0), mat, [(0, 0)] * (4 if r0 > 0 else 3))
+
+
+def booth(shell, gear, bz, lid):
+    """the DJ booth's detail (user 2026-12-10: "add more detail to the DJ table"). Its front (what the floor sees: the
+    table's top is above the eyes there): a steel frame round three bays, a lit Star of Life in a lit ring in the
+    middle (RaveStrip: the show's colours) with its rod, speaker grilles with steel slats either side, LED lines down
+    the dividers and along the kick plate. On top: the CDJs' screens, play and cue buttons, hot cue pads and tempo
+    faders; the mixer's knobs, level meters, channel faders and crossfader; the laptop's lid with a lit logo;
+    headphones; the CDJs' cables over the back edge. Either end, a monitor speaker on a tripod stand, its drivers
+    toward the DJ."""
+    F = 67.4                                            # the table's front face (looking -x, to the floor)
+    z0, z1 = STAGE_Z, bz
+    # the frame: a kick plate, a band under the top, the ends, two dividers
+    box(shell, F - 0.02, F, -1.4, 1.4, z0, z0 + 0.08, "Rubber", skip=("x1", "bottom"))
+    box(shell, F - 0.021, F - 0.02, -1.36, 1.36, z0 + 0.088, z0 + 0.096, "RaveStrip", skip=("x1",))
+    box(shell, F - 0.015, F, -1.4, 1.4, z1 - 0.12, z1 - 0.08, "Steel", skip=("x1",))
+    for ya, yb in ((-1.4, -1.36), (1.36, 1.4), (-0.52, -0.48), (0.48, 0.52)):
+        box(shell, F - 0.015, F, ya, yb, z0 + 0.08, z1 - 0.12, "Steel", skip=("x1",))
+    for yc in (-0.5, 0.5):                              # (LED lines inset in the dividers' faces)
+        box(shell, F - 0.017, F - 0.015, yc - 0.005, yc + 0.005, z0 + 0.12, z1 - 0.16, "RaveStrip", skip=("x1",))
+    # the middle bay: the Star of Life, lit, in a lit ring on a dark disc, the rod of Asclepius over it
+    zc = (z0 + 0.08 + z1 - 0.12) / 2
+    disc_x(shell, F - 0.004, 0.0, zc, 0.0, 0.33, "Gear")
+    disc_x(shell, F - 0.006, 0.0, zc, 0.3, 0.33, "RaveStrip")
+    star_of_life(shell, F - 0.008, 0.0, zc, 0.27, 0.13, "RaveStrip")
+    box(shell, F - 0.016, F - 0.009, -0.011, 0.011, zc - 0.21, zc + 0.19, "Cap", skip=("x1",))
+    box(shell, F - 0.018, F - 0.009, -0.02, 0.02, zc + 0.19, zc + 0.215, "Cap", skip=("x1",))
+    for k in range(5):                                  # (the snake, a zigzag of short bars up the rod)
+        zz = zc - 0.15 + 0.07 * k
+        side = 0.03 if k % 2 else -0.03
+        box(shell, F - 0.019, F - 0.016, min(0, side), max(0, side), zz, zz + 0.025, "Cap", skip=("x1",))
+    # the side bays: grilles with steel slats
+    for sgn in (-1, 1):
+        ya, yb = sorted((sgn * 0.56, sgn * 1.32))
+        box(shell, F - 0.006, F, ya, yb, z0 + 0.12, z1 - 0.16, "SpeakerGrille", skip=("x1",))
+        z = z0 + 0.15
+        while z < z1 - 0.18:
+            box(shell, F - 0.011, F - 0.006, ya + 0.02, yb - 0.02, z, z + 0.012, "Steel", skip=("x1",))
+            z += 0.06
+
+    top_cdj, top_mix = bz + 0.13, bz + 0.12
+    for yy in (-0.85, 0.85):
+        # the screen, at the far end, tilted up to the DJ; the play and cue buttons by him; four hot cue pads; the
+        # tempo fader down the side
+        gear.bevel_box(67.555, 67.605, yy - 0.12, yy + 0.12, top_cdj, top_cdj + 0.045, 0.006, "Gear", segs=1)
+        shell.face([(67.606, yy - 0.1, top_cdj + 0.008), (67.606, yy + 0.1, top_cdj + 0.008),
+                    (67.606, yy + 0.1, top_cdj + 0.038), (67.606, yy - 0.1, top_cdj + 0.038)], (1, 0, 0), "Screen",
+                   [(0, 0)] * 4)
+        for xb in (67.865, 67.92):
+            gear.lathe((xb, yy - 0.115, top_cdj), [(0.019, 0.0), (0.019, 0.007), (0.0, 0.009)], "RaveCDJ", seg=12)
+        for k in range(4):
+            yp = yy - 0.095 + 0.05 * k
+            box(shell, 67.625, 67.647, yp, yp + 0.04, top_cdj, top_cdj + 0.005, "RaveStrip", skip=("bottom",))
+        box(shell, 67.79, 67.95, yy + 0.122, yy + 0.132, top_cdj, top_cdj + 0.001, "Rubber", skip=("bottom",))
+        gear.bevel_box(67.858, 67.878, yy + 0.113, yy + 0.141, top_cdj, top_cdj + 0.016, 0.003, "Cap", segs=1)
+        # its cables, over the back edge and down to the deck
+        gear.tube((67.97, yy + 0.08, bz + 0.07), (68.31, yy + 0.08, bz + 0.045), 0.005, "Rubber", seg=6)
+        gear.tube((68.31, yy + 0.08, bz + 0.045), (68.33, yy + 0.11, STAGE_Z + 0.005), 0.005, "Rubber", seg=6)
+    # the mixer: four channels of four knobs, a level meter and a fader each; the crossfader by the DJ
+    for c, cy in enumerate((-0.105, -0.035, 0.035, 0.105)):
+        for kx in (67.59, 67.635, 67.68, 67.725):
+            gear.lathe((kx, cy, top_mix), [(0.012, 0.0), (0.012, 0.014), (0.009, 0.019), (0.0, 0.019)], "Cap", seg=10)
+        box(shell, 67.752, 67.798, cy - 0.006, cy + 0.006, top_mix, top_mix + 0.003, "RaveStrip", skip=("bottom",))
+        box(shell, 67.81, 67.92, cy - 0.004, cy + 0.004, top_mix, top_mix + 0.001, "Rubber", skip=("bottom",))
+        xc = (67.85, 67.83, 67.875, 67.845)[c]
+        gear.bevel_box(xc - 0.01, xc + 0.01, cy - 0.014, cy + 0.014, top_mix, top_mix + 0.017, 0.003, "Cap", segs=1)
+    box(shell, 67.932, 67.94, -0.065, 0.065, top_mix, top_mix + 0.001, "Rubber", skip=("bottom",))
+    gear.bevel_box(67.926, 67.946, -0.018, 0.006, top_mix, top_mix + 0.017, 0.003, "Cap", segs=1)
+    # the laptop's lid (behind its screen, to the floor) and its lit logo
+    back = [(x - 0.96 * 0.006, y, z - 0.28 * 0.006) for x, y, z in lid]
+    gear.face(back[::-1], (-0.96, 0, -0.28), "Gear", [(0, 0)] * 4)
+    mid = np.mean(np.array(back), axis=0) + np.array((-0.96, 0.0, -0.28)) * 0.001
+    gear.revolve(tuple(mid), (-0.96, 0, -0.28), [(0.02, 0.0), (0.0, 0.0)], "RaveCDJ", seg=16, outward=1)
+    # headphones on the table by the right deck: two cups face up, the band between them
+    hx, hy = 68.05, 1.2
+    for cy in (hy - 0.09, hy + 0.09):
+        gear.lathe((hx, cy, bz + 0.04), [(0.042, 0.0), (0.045, 0.02), (0.04, 0.03), (0.0, 0.032)], "Gear", seg=16)
+        gear.lathe((hx, cy, bz + 0.07), [(0.038, 0.0), (0.038, 0.008), (0.02, 0.01), (0.0, 0.006)], "Rubber", seg=16)
+    arc = [(hx + 0.1 * math.cos(a), hy + 0.09 * math.sin(a), bz + 0.055)
+           for a in np.linspace(-math.pi / 2, math.pi / 2, 9)]
+    for a, b in zip(arc, arc[1:]):
+        gear.tube(a, b, 0.008, "Gear", seg=8)
+    # the monitors: a cabinet on a tripod stand either end, its woofer and tweeter toward the DJ (inward)
+    for sgn in (-1, 1):
+        my = sgn * 1.8
+        gear.tube((67.8, my, STAGE_Z), (67.8, my, 1.72), 0.018, "Steel", seg=10)
+        for a in (0.0, 2.1, 4.2):
+            gear.tube((67.8, my, STAGE_Z + 0.32), (67.8 + 0.3 * math.cos(a), my + 0.3 * math.sin(a), STAGE_Z + 0.01),
+                      0.012, "Steel", seg=8)
+        gear.bevel_box(67.64, 67.96, my - 0.15, my + 0.15, 1.72, 2.2, 0.015, "SpeakerBox", segs=2)
+        face_y = my - sgn * 0.15
+        axis = (0, -sgn, 0)
+        gear.revolve((67.8, face_y, 1.88), axis, [(0.118, 0.0), (0.118, 0.008), (0.1, 0.008)], "SpeakerGrille",
+                     seg=24, outward=1)
+        gear.revolve((67.8, face_y, 1.88), axis, [(0.1, 0.008), (0.035, 0.003), (0.03, 0.01), (0.0, 0.016)], "Rubber",
+                     seg=24, outward=1)
+        gear.revolve((67.8, face_y, 2.08), axis, [(0.032, 0.0), (0.032, 0.008), (0.02, 0.008)], "SpeakerGrille",
+                     seg=16, outward=1)
+        gear.revolve((67.8, face_y, 2.08), axis, [(0.02, 0.008), (0.0, 0.018)], "Chrome", seg=16, outward=1)
+        box(shell, 67.636, 67.64, my - 0.01, my + 0.01, 2.13, 2.14, "RaveStrip", skip=("x1",))   # (its power light)
+
+
 def build(texts, door_h):
     shell = MB(["BayFloor", "BayBlock", "BayCeiling", "Steel", "RollUp", "Rubber", "StageBlack", "RaveStrip",
-                "DoorFrame", "Gear", "Screen"])
+                "DoorFrame", "Gear", "Screen", "Cap", "SpeakerGrille"])
     gear = MB(SMOOTH)
     paint = MB(["BayLine", "BayLineWhite"])
     paint.texts = shell.texts = gear.texts = texts
@@ -170,7 +293,7 @@ def build(texts, door_h):
     for k in range(5):                                  # steps up its front's middle: 5 x 0.2 m (going 0.3 m)
         x0_ = APRON[0] - 0.3 * (5 - k)
         box(shell, x0_, x0_ + 0.3, -STEPS_W / 2, STEPS_W / 2, 0.0, 0.2 * (k + 1), "StageBlack", skip=("bottom",))
-    # the DJ's booth on the deck: a black table, its front's LED edge, the decks on it
+    # the DJ's booth on the deck: a black table, its front's LED edge, the decks on it (booth(): the detail)
     bz = STAGE_Z + 0.92                                 # (low enough to show the DJ, a cartoon build: shoulders 1.4 m up)
     box(shell, 67.4, 68.2, -1.4, 1.4, STAGE_Z, bz, "StageBlack", skip=("bottom",))
     box(shell, 67.3, 68.3, -1.5, 1.5, bz, bz + 0.04, "Gear")
@@ -184,6 +307,7 @@ def build(texts, door_h):
     gear.bevel_box(67.98, 68.24, -1.36, -1.04, bz + 0.04, bz + 0.055, 0.004, "Gear", segs=1)
     pts = [(67.98, -1.04, bz + 0.06), (67.98, -1.36, bz + 0.06), (67.91, -1.36, bz + 0.3), (67.91, -1.04, bz + 0.3)]
     gear.face(pts, (0.96, 0, 0.28), "Screen", [(0, 0)] * 4)
+    booth(shell, gear, bz, pts)
     # the LED wall's frame (the game draws its picture at SCREEN)
     sy0, sy1 = SCREEN["y"]
     sz0, sz1 = SCREEN["z"]

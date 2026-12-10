@@ -16,7 +16,7 @@ import { Effects } from './effects.js';
 import { MenuShot } from './menushot.js';
 import { Gyro } from './gyro.js';
 import { DJ } from './dj.js';
-import { Dancer } from './dancer.js';
+import { Dancer, borrowDances } from './dancer.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -107,9 +107,10 @@ const pagerHome = world.start.pos.clone().setY(0);
 // the DJ (dj.js: the user's character, behind the booth, dancing to the song's beat; loads after the start)
 const dj = world.bay?.layout.dj_cm ? new DJ({ scene, gltf: world.loader, at: u2t(world.bay.layout.dj_cm),
   yaw: -Math.PI / 2 }) : null;
-// the dancer (dancer.js: the user's character on the dance floor, dancing Tripo's dances locked to the song's beat;
-// loads after the start)
-const dancer = world.bay?.dancer ? new Dancer({ scene, gltf: world.loader, ...world.bay.dancer }) : null;
+// the dancers (dancer.js: the user's characters on the dance floor, dancing Tripo's dances locked to the song's beat;
+// they load after the start; one without a dance borrows it from another once they're all in)
+const dancers = (world.bay?.dancers || []).map((d, index) => new Dancer({ scene, gltf: world.loader, index, ...d }));
+Promise.all(dancers.map((d) => d.loaded)).then(() => borrowDances(dancers)).catch((e) => console.warn('dancers:', e));
 // the bay's song's "now playing" card (#np): its artist, title, cover and (if it has one) a link, from its beat map;
 // big for BIG_FOR s as it fades in, then small while it plays; its link clickable on the pause screen (a computer: the
 // mouse is locked while playing), on a phone a tap any time (the game pauses as the page goes to the background)
@@ -496,9 +497,10 @@ renderer.setAnimationLoop((now) => {
     } catch (e) { console.error(e); }
     if (world.bay.djSpot) world.bay.djSpot.level = 0.22;     // (his key light, warm, steady: 440 cd from the front truss)
   }
-  if (dancer && world.bay) {
+  if (dancers.length && world.bay) {
     try {
-      dancer.update(frame, rave ? rave.beat() : beatAt(t), world.bay.near());
+      const beat = rave ? rave.beat() : beatAt(t);
+      for (const d of dancers) d.update(frame, beat, world.bay.near());
     } catch (e) { console.error(e); }
   }
   if (title) menuShot.pose(t);             // (after the pager's posed where it really is)
@@ -528,4 +530,4 @@ function adapt(dt) {
   }
 }
 
-window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win, gyro, rave, dj, dancer };   // for debugging from the console
+window.__game = { player, world, camera, renderer, scene, sound, touch, doorCheck, restart, refusals, fx, win, gyro, rave, dj, dancers };   // for debugging from the console

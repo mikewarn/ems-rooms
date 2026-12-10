@@ -156,19 +156,22 @@ export async function loadWorld(scene, onProgress,
     b.updateMatrixWorld(true);
     solid.push(b);
   }
-  // the dancer (user 2026-12-10; dancer.js): on the dance floor, past its middle and off its centre line (the way from
-  // the doorway to the stage stays clear), facing the doorway; a box the size of their body solid (the dance sways their
-  // hips up to ~0.8 m about it)
-  const dancer = BAY?.crowd_cm && BAY.door ? (() => {
+  // the dancers (user 2026-12-10; dancer.js): on the dance floor (their spots as fractions of crowd_cm along x and y),
+  // off the line from the doorway to the stage's steps, each facing the doorway give or take (turn, rad); a box the size
+  // of each one's body solid (a dance sways the hips up to ~0.8 m about it)
+  // (the plant moved in from the dark corner by the left ambulance, 0.8 / 0.28, when the nurse and the angel came)
+  const DANCE_SPOTS = [['debroid', 0.6, 0.65, 0], ['male', 0.33, 0.24, -0.35], ['plant', 0.55, 0.36, 0.2],
+    ['nurse', 0.36, 0.8, 0.3], ['angel', 0.8, 0.75, -0.4]];
+  const dancers = BAY?.crowd_cm && BAY.door ? DANCE_SPOTS.map(([name, fx, fy, turn]) => {
     const [x0, x1, y0, y1] = BAY.crowd_cm;
-    const at = u2t([x0 + 0.6 * (x1 - x0), y0 + 0.65 * (y1 - y0), 0]);
+    const at = u2t([x0 + fx * (x1 - x0), y0 + fy * (y1 - y0), 0]);
     const to = u2t(BAY.door.at_cm).sub(at);
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.7, 0.6));
     body.position.copy(at).setY(at.y + 0.85);
     body.updateMatrixWorld(true);
     solid.push(body);
-    return { at, yaw: Math.atan2(to.x, to.z) };
-  })() : null;
+    return { name, at, yaw: Math.atan2(to.x, to.z) + turn };
+  }) : [];
   // storeys hidden only when the stairwells are their own meshes (else their walls, in the storeys' meshes, would
   // vanish from a hallway that looks into one from further off)
   const cull = storeys.length > 1 && wells.length > 0 && shafts;
@@ -565,7 +568,7 @@ export async function loadWorld(scene, onProgress,
     // it's drawn now, whether p (the player's feet) is in it, where the pager waits meanwhile
     bay: BAY && {
       layout: BAY, washes: bayWashes, doors: bayDoors, djSpot,
-      dancer,               // { at, yaw }: the dancer's spot (dancer.js)
+      dancers,              // [{ name, at, yaw }]: the dancers' spots (dancer.js)
       near: () => bayNear,
       inside: (p) => inPlan(bayBox.in, p) && p.y > -0.5 && p.y < BAY.box_cm[5] / 100,
       wait: u2t(BAY.wait_cm),

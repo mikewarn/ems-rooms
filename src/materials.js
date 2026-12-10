@@ -56,7 +56,7 @@ const PLAIN = {
   BayLine: [[0.75, 0.5, 0.02], 0.6, 0], BayLineWhite: [[0.8, 0.8, 0.78], 0.6, 0], BayStencil: [[0.75, 0.5, 0.02], 0.6, 0],
   StageBlack: [[0.012, 0.012, 0.013], 0.8, 0], Truss: [[0.7, 0.72, 0.74], 0.3, 0.7],
   SpeakerBox: [[0.01, 0.01, 0.011], 0.85, 0], SpeakerGrille: [[0.03, 0.03, 0.032], 0.9, 0.2],
-  Gear: [[0.02, 0.02, 0.022], 0.4, 0.2], ToolRed: [[0.45, 0.02, 0.015], 0.3, 0.2], BayDoor: [[0.24, 0.035, 0.03], 0.4, 0],
+  Gear: [[0.02, 0.02, 0.022], 0.4, 0.2], Cap: [[0.62, 0.62, 0.64], 0.45, 0], ToolRed: [[0.45, 0.02, 0.015], 0.3, 0.2], BayDoor: [[0.24, 0.035, 0.03], 0.4, 0],
   // what src/rave.js lights to the music (its emissive colour and intensity, every frame): the apron's LED strip and
   // the booth's edge, the strobes, the jog wheels, the PAR cans' lenses, the lasers' apertures. Dark until it does
   RaveStrip: [[0.01, 0.01, 0.01], 0.4, 0, [0, 0, 0], 0], RaveStrobe: [[0.05, 0.05, 0.05], 0.3, 0, [0, 0, 0], 0],
