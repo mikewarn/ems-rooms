@@ -133,13 +133,19 @@ const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(fal
   onThrow: () => throwRefusal() });
 // turning the phone to look (gyro.js), on a phone: off until GYRO's tapped, and that tap asks for motion access (user
 // 2026-12-10: "the user presses the gyro button to activate the feature"); body.gyro-on lights GYRO; not available here
-// (no sensor, or an embedding page's frame that gets no motion): GYRO goes (body.gyro-na)
+// (no sensor, or an embedding page's frame that gets no motion): GYRO goes (body.gyro-na). Embedded on a page that asks
+// for the game (an iPhone's only way in a frame), the game holds (paused) while that page's question is up.
+let heldForGyro = false;
 const gyro = TOUCH ? new Gyro(player, {
   onReady: () => refusals.say('GYRO ON<span>turn the phone to look around</span>', 2),
+  onHost: () => document.body.classList.remove('gyro-na'),
+  onAsking: () => { if (playing) { heldForGyro = true; setPlaying(false); } },
+  onAsked: () => { if (heldForGyro) { heldForGyro = false; setPlaying(true); } },
+  onCancel: () => { document.body.classList.remove('gyro-on'); refusals.say('GYRO OFF', 1.2); },
   onUnavailable: (why) => {
     document.body.classList.remove('gyro-on');
     if (why === 'none') document.body.classList.add('gyro-na');
-    const own = self !== top ? '; it may work on the game\'s own page' : '';
+    const own = self !== top && !gyro.host ? '; it may work on the game\'s own page' : '';
     refusals.say(`${why === 'none' ? 'TURNING THE PHONE ISN\'T AVAILABLE HERE' : 'MOTION ACCESS WAS DENIED'}` +
       `<span>your thumb still looks around${own}</span>`, 4);
   },

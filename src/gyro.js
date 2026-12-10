@@ -5,14 +5,20 @@
 // wherever the view is, works however the phone's tilted, and doesn't drift (the phone fuses its own sensors).
 // Off until the player taps GYRO (user 2026-12-10: "the user presses the gyro button to activate the feature"; it had
 // started with the game, and a phone that refused said MOTION ACCESS WAS DENIED as the game began), every visit: that
-// tap asks (an iPhone asks only inside a tap: Motion & Orientation Access). Embedded in another site's page (an iframe)
-// Android needs the frame's allow="accelerometer; gyroscope", and an iPhone may give the frame no motion at all: no
-// reading within WAIT and it's not available here (onUnavailable), and the thumb's look goes on as before.
+// tap asks (an iPhone asks only inside a tap: Motion & Orientation Access).
+// Embedded in another site's page (an iframe), an iPhone gives the game no motion at all, whatever the frame allows
+// (user 2026-12-10, on an iPhone in Safari and Chrome: "gyro still isnt working"). So the embedding page can do it (the
+// Squarespace Code block, README "Publish"): the game says hello to its parent; a parent that answers { emsrooms: 'host' }
+// is asked instead (motion-start / motion-stop), shows its own note and Allow (motion-asking: the game holds meanwhile),
+// asks the phone in that tap, and passes each reading in (motion, then motion-granted / motion-denied / motion-cancel).
+// No such parent: the game asks itself (Android needs the frame's allow="accelerometer; gyroscope"). No reading within
+// WAIT of being allowed: not available here (onUnavailable), and the thumb's look goes on as before.
 import * as THREE from 'three';
 
-const WAIT = 1500;          // ms without a reading after it starts: not available here
+const WAIT = 1500;          // ms without a reading after it's allowed: not available here
 const STEEP = 0.96;         // |its view's y| past this (the back pointing nearly straight up or down): no turning from it
 const LEAP = 0.5;           // rad: a change bigger than this in one reading is the phone re-settling, not a turn
+const FRAMED = self !== top;
 
 const Z = new THREE.Vector3(0, 0, 1);
 const BACK = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));   // the view out of its back, not its top
@@ -20,11 +26,17 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const screenAngle = () => THREE.MathUtils.degToRad(screen.orientation?.angle ?? window.orientation ?? 0);
 
 export class Gyro {
-  constructor(player, { onReady, onUnavailable } = {}) {
+  constructor(player, { onReady, onUnavailable, onCancel, onHost, onAsking, onAsked } = {}) {
     this.player = player;
     this.onReady = onReady;             // its first reading after a start: it works
     this.onUnavailable = onUnavailable; // ('denied' | 'none')
+    this.onCancel = onCancel;           // the parent's "Not now"
+    this.onHost = onHost;               // a parent that asks for the game
+    this.onAsking = onAsking;           // the parent's note is up (hold the game) ...
+    this.onAsked = onAsked;             // ... and answered
     this.supported = typeof DeviceOrientationEvent !== 'undefined';
+    this.host = null;                   // the embedding page, when it asks and passes the readings in
+    this.viaHost = false;               // (this start's readings come from it)
     this.want = false;                  // (GYRO's tap)
     this.listening = false;
     this.active = false;        // the game's running (main.js): turns only then
@@ -35,25 +47,40 @@ export class Gyro {
     this.s = new THREE.Quaternion();
     this.f = new THREE.Vector3();
     this.onReading = (e) => this.reading(e);
+    if (FRAMED) {
+      addEventListener('message', (e) => this.message(e));
+      parent.postMessage({ emsrooms: 'hello' }, '*');
+    }
   }
 
-  get on() { return this.supported && this.want; }
+  get on() { return (this.supported || !!this.host) && this.want; }
 
-  // inside a tap: ask (an iPhone; it must be in the tap), then listen
+  // inside a tap: ask the parent, or the phone (an iPhone; it must be in the tap), then listen
   start() {
     if (!this.on || this.listening) return;
     this.listening = true;
     this.got = false;
+    this.viaHost = !!this.host;
+    if (this.viaHost) {
+      this.host.postMessage({ emsrooms: 'motion-start' }, '*');
+      return;
+    }
     let asked;
     try { asked = DeviceOrientationEvent.requestPermission?.(); } catch (err) { asked = Promise.reject(err); }
     Promise.resolve(asked ?? 'granted').then((r) => {
       if (r !== 'granted') return this.fail('denied');
       addEventListener('deviceorientation', this.onReading);
-      setTimeout(() => { if (this.listening && !this.got) this.fail('none'); }, WAIT);
+      this.expect();
     }).catch(() => this.fail('denied'));
   }
 
+  // allowed: a reading should come soon
+  expect() {
+    setTimeout(() => { if (this.listening && !this.got) this.fail('none'); }, WAIT);
+  }
+
   stop() {
+    if (this.listening && this.viaHost) this.host.postMessage({ emsrooms: 'motion-stop' }, '*');
     removeEventListener('deviceorientation', this.onReading);
     this.listening = false;
     this.last = null;
@@ -77,6 +104,29 @@ export class Gyro {
   setActive(on) {
     this.active = on;
     this.last = null;
+  }
+
+  // from the embedding page (only the parent's are taken)
+  message(e) {
+    const d = e.data;
+    if (e.source !== parent || !d || typeof d !== 'object' || typeof d.emsrooms !== 'string') return;
+    if (d.emsrooms === 'host') {
+      if (!this.host) { this.host = e.source; this.onHost?.(); }
+      return;
+    }
+    if (!this.listening || !this.viaHost) return;
+    switch (d.emsrooms) {
+      case 'motion': this.reading({ alpha: d.a, beta: d.b, gamma: d.g }); break;
+      case 'motion-asking': this.onAsking?.(); break;
+      case 'motion-granted': this.onAsked?.(); this.expect(); break;
+      case 'motion-denied': this.onAsked?.(); this.fail('denied'); break;
+      case 'motion-cancel':
+        this.onAsked?.();
+        this.listening = false;
+        this.want = false;
+        this.onCancel?.();
+        break;
+    }
   }
 
   reading(e) {
