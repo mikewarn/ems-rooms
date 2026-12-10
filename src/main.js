@@ -131,22 +131,27 @@ go.textContent = TOUCH ? 'Tap to enter' : 'Click to enter';
 let playing = false;
 const touch = TOUCH && new TouchControls(player, { onPause: () => setPlaying(false), onRestart: () => restart(),
   onThrow: () => throwRefusal() });
-// turning the phone to look (gyro.js), on a phone: started by the tap that starts the game; GYRO turns it off and on
-// (body.nogyro); not available here (an embedding page's frame, no sensor): GYRO goes (body.gyro-na)
+// turning the phone to look (gyro.js), on a phone: off until GYRO's tapped, and that tap asks for motion access (user
+// 2026-12-10: "the user presses the gyro button to activate the feature"); body.gyro-on lights GYRO; not available here
+// (no sensor, or an embedding page's frame that gets no motion): GYRO goes (body.gyro-na)
 const gyro = TOUCH ? new Gyro(player, {
+  onReady: () => refusals.say('GYRO ON<span>turn the phone to look around</span>', 2),
   onUnavailable: (why) => {
-    document.body.classList.add(why === 'none' ? 'gyro-na' : 'nogyro');
-    refusals.say(why === 'none' ? 'TURNING THE PHONE TO LOOK ISN\'T AVAILABLE HERE' : 'MOTION ACCESS WAS DENIED', 2.5);
+    document.body.classList.remove('gyro-on');
+    if (why === 'none') document.body.classList.add('gyro-na');
+    const own = self !== top ? '; it may work on the game\'s own page' : '';
+    refusals.say(`${why === 'none' ? 'TURNING THE PHONE ISN\'T AVAILABLE HERE' : 'MOTION ACCESS WAS DENIED'}` +
+      `<span>your thumb still looks around${own}</span>`, 4);
   },
 }) : null;
-document.body.classList.toggle('nogyro', !gyro?.on);
+document.body.classList.toggle('gyro-na', !!gyro && !gyro.supported);
 const gyroBtn = document.getElementById('gyro');
 gyroBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 gyroBtn.addEventListener('click', () => {
   if (!gyro) return;
-  const on = gyro.toggle();
-  document.body.classList.toggle('nogyro', !on);
-  refusals.say(on ? 'TURN TO LOOK ON' : 'TURN TO LOOK OFF', 1.2);
+  const on = gyro.toggle();   // (in the tap: an iPhone asks only inside one)
+  document.body.classList.toggle('gyro-on', on);
+  if (!on) refusals.say('GYRO OFF', 1.2);
 });
 function setPlaying(on) {
   playing = on;
@@ -162,7 +167,6 @@ function setPlaying(on) {
 
 overlay.addEventListener('click', async () => {
   if (TOUCH) {
-    gyro.start();           // (first: an iPhone asks only inside the tap)
     document.body.classList.add('gyro-asked');   // (the start screen's motion note has been read: not on a pause)
     setPlaying(true);
     // fullscreen where the browser allows it (Android, also inside an iframe that allows it; iOS Safari has none for a

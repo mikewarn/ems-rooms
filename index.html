@@ -138,13 +138,15 @@
     #music { width: 40px; height: 40px; border-radius: 6px; font-size: 18px; right: calc(114px + env(safe-area-inset-right));
       top: calc(14px + env(safe-area-inset-top)); }
     body.nomusic #music { opacity: 0.4; text-decoration: line-through; }
-    /* turning the phone to look (gyro.js) on / off; gone where it isn't available */
+    /* turning the phone to look (gyro.js): off until tapped, lit while on; gone where it isn't available */
     #gyro { width: 40px; height: 40px; border-radius: 6px; font-size: 9px; font-weight: 700; letter-spacing: 0.08em;
       right: calc(164px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); }
-    body.nogyro #gyro { opacity: 0.4; text-decoration: line-through; }
-    body.gyro-na #gyro, body.nogyro #overlay .gyro-hint, body.gyro-na #overlay .gyro-hint { display: none; }
+    body.gyro-on #gyro { color: #f0e6c8; border-color: rgba(240, 220, 170, 0.65); background: rgba(70, 45, 20, 0.45);
+      box-shadow: 0 0 10px rgba(240, 200, 140, 0.3); }
+    body.gyro-na #gyro, body.gyro-na #overlay .gyro-hint { display: none; }
     /* what the phone's motion is for, read before the tap that asks for it (user 2026-12-10: "a small informational
-       disclaimer about how the gyroscope access works and what its for before it asks"); gone once it's been asked */
+       disclaimer about how the gyroscope access works and what its for before it asks"); it asks on GYRO's tap, in the
+       game: gone once the game's started (not on a pause) */
     #overlay .motion-note { max-width: 31em; margin: 2.6vmin auto 0; font-size: clamp(10px, 2.8vmin, 12px);
       line-height: 1.4; color: var(--dim); text-shadow: 0 1px 6px #000; }
     #overlay .motion-note b { color: var(--mist); font-weight: 600; }
@@ -224,9 +226,9 @@
       <p class="objective">Find the EMS break room. <b>REFUSAL</b> forms stun the pager.</p>
       <p class="hint">Somewhere, the coffee's still warm.</p>
       <p class="go" id="go">Loading&hellip;</p>
-      <p class="motion-note touch-only gyro-hint"><b>Turning your phone also looks around.</b> If your phone asks for
-        motion access, that's all it's for: it only steers the view, and the readings are never stored or sent. Saying
-        no is fine (your thumb still looks), and GYRO turns it off in the game.</p>
+      <p class="motion-note touch-only gyro-hint"><b>Tap GYRO</b> (top right, in the game) to look around by turning
+        your phone. If your phone then asks for motion access, that's all it's for: it only steers the view, and the
+        readings are never stored or sent. Saying no is fine: your thumb still looks around.</p>
       <div class="controls desk-only">
         <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span>
         <span><kbd>Mouse</kbd> look</span>
@@ -240,7 +242,7 @@
       <div class="controls touch-only">
         <span><kbd>Left thumb</kbd> move</span>
         <span><kbd>Right thumb</kbd> look</span>
-        <span class="gyro-hint"><kbd>Turn the phone</kbd> look</span>
+        <span class="gyro-hint"><kbd>GYRO</kbd> turn the phone to look</span>
         <span><kbd>Double-tap right</kbd> jump</span>
         <span>Push further to run</span>
         <span class="tip">Stand at a door to try it</span>
