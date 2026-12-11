@@ -66,9 +66,19 @@ const SPOT_GAIN = 5;        // a beam's spot where it lands, for a 0.5 m spot
 const LASER_NITS = 160;     // a laser line's core
 const LED_NITS = 20;        // the LED wall's picture at full (its white peaks bloom on the kick)
 const LOGO_NITS = 6;        // the booth's badge, lit from behind a little (a light box)
-const LAMP = { red: 25, white: 60, blue: 50, amber: 30 };      // the ambulances' lamps lit (emissive intensity; much
-                                                               // brighter and ACES turns the reds salmon, the blues lilac)
-const LAMP_TINT = { red: [1, 0.02, 0.02], white: [1, 1, 1], blue: [0.05, 0.2, 1], amber: [1, 0.45, 0] };   // as export_ambulance.py's previews
+// the ambulances' lamps lit (emissive intensity; user 2026-12-10: "make the lights on the ambulance a little brighter":
+// 1.5 x what they were, the reds and blues purer so that ACES doesn't turn them salmon and lilac)
+const LAMP = { red: 38, white: 90, blue: 75, amber: 45 };
+const LAMP_TINT = { red: [1, 0.005, 0.005], white: [1, 1, 1], blue: [0.02, 0.15, 1], amber: [1, 0.45, 0] };
+// and their light through the haze ("give them light rays similar to the ones on the ceiling"): a wide shaft out of
+// each warning lamp (the upper corners' red / white pairs, the front and rear rows), flashing with it, tipped down,
+// held still (user 2026-12-10: no sweeping); on a phone not the front row's, which face the back wall
+const AMB_GROUPS = new Set(['left', 'right', 'front', 'rear']);
+const AMB_BEAMS = 64;       // at most, both vehicles
+const AMB_HALF = Math.tan(THREE.MathUtils.degToRad(11));   // a flasher's spread: 22 deg across
+const AMB_TILT = THREE.MathUtils.degToRad(11);              // down from level
+const AMB_GAIN = 0.9;       // a shaft at its lamp's full, as a head's beam's level
+const AMB_WHITE = 0.4;      // the white lamps' shafts (as bright as the red ones' look, not 3 x)
 const PRISM = 3;            // beams a rear head throws through its prism in the drops
 const TAU = Math.PI * 2;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -638,10 +648,63 @@ export class Rave {
       const rear = new THREE.Vector3(box.min.x, 0, (box.min.z + box.max.z) / 2).applyAxisAngle(UP, yaw);
       v.position.copy(this.u2t(a.rear_cm)).sub(rear);
       v.updateMatrixWorld(true);
+      this._lampBeams(v, lamps);
       this.group.add(v);
       this.vehicles.push({ obj: v, lamps, k });
       this.blocks.push(new THREE.Box3().setFromObject(v));     // the beams and lasers stop at it
     });
+  }
+
+  // where each warning lamp's shaft starts and which way it faces (the bay's frame: v isn't in the group yet): each
+  // lamp material's triangles gathered and split into the lamps (clusters of points under 30 cm apart: a light bar's
+  // LEDs are one); each faces the way its group says (the model's cab is along +x, its left -z)
+  _lampBeams(v, lamps) {
+    const FACE = { front: [1, 0, 0], rear: [-1, 0, 0], left: [0, 0, -1], right: [0, 0, 1] };
+    const byMat = new Map(lamps.filter((L) => AMB_GROUPS.has(L.group)).map((L) => [L.mat, L]));
+    const pts = new Map();
+    v.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const pos = o.geometry.attributes.position;
+      const idx = o.geometry.index;
+      const groups = o.geometry.groups.length ? o.geometry.groups
+        : [{ start: 0, count: idx ? idx.count : pos.count, materialIndex: 0 }];
+      for (const gr of groups) {
+        const L = byMat.get(mats[gr.materialIndex]);
+        if (!L) continue;
+        if (!pts.has(L)) pts.set(L, []);
+        const list = pts.get(L);
+        for (let i = gr.start; i < gr.start + gr.count; i++) {
+          list.push(new THREE.Vector3().fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(o.matrixWorld));
+        }
+      }
+    });
+    const GAP = 0.3;
+    for (const [L, list] of pts) {
+      const boxes = [];
+      for (const p of list) {
+        let b = boxes.find((c) => c.distanceToPoint(p) < GAP);
+        if (!b) boxes.push(b = new THREE.Box3());
+        b.expandByPoint(p);
+      }
+      for (let a = 0; a < boxes.length; a++) {
+        for (let c = boxes.length - 1; c > a; c--) {
+          if (boxes[a].clone().expandByScalar(GAP / 2).intersectsBox(boxes[c])) {
+            boxes[a].union(boxes[c]);
+            boxes.splice(c, 1);
+          }
+        }
+      }
+      L.tint = new THREE.Color().setRGB(...(LAMP_TINT[L.colour] || LAMP_TINT.white), THREE.LinearSRGBColorSpace);
+      L.beams = [];
+      const n0 = new THREE.Vector3(...FACE[L.group]).applyQuaternion(v.quaternion);
+      for (const b of boxes) {
+        const size = b.getSize(new THREE.Vector3());
+        const c = b.getCenter(new THREE.Vector3());
+        const n = n0.clone();
+        L.beams.push({ o: c.addScaledVector(n, 0.03), n, r: THREE.MathUtils.clamp(Math.max(size.x, size.y, size.z) / 2, 0.04, 0.1) });
+      }
+    }
   }
 
   // -------------------------------------------------------------------------------------------------- the fixtures
@@ -761,7 +824,7 @@ export class Rave {
   // the beams (additive cones through the haze) and their spots (where they land): one draw call each, every beam an
   // instance of a unit cone the vertex shader puts in place
   _beams() {
-    const max = this.heads.length * PRISM + this.bay.washes.length;
+    const max = this.heads.length * PRISM + this.bay.washes.length + AMB_BEAMS;
     this.maxBeams = max;
     const seg = this.touch ? 14 : 22;
     const cyl = [];
@@ -1215,10 +1278,10 @@ export class Rave {
 
     if (!near) return;
     this._moveHeads(st, A, B, swap, pulse, dark, gentle);
+    this._lamps(st, dark, gentle);
     this._drawBeams(st, A, pulse, dark);
     this._drawLasers(st, laserCol, laserLevel, gentle);
     this._drawScreen(st, A, B, pulse, dark, gentle, wall);
-    this._lamps(st, dark, gentle);
   }
 
   // the Thriller remix's lightning (the strobes): its hits, a drop's 8-bar phrases' downbeats, the finale's hooks (every
@@ -1423,6 +1486,19 @@ export class Rave {
         put(start, dir, 0.1, Math.tan(THREE.MathUtils.degToRad(13)), w.color, w.level * 0.12);
       });
     }
+    // the ambulances' warning lamps (AMB_*): straight out the way each faces, tipped down
+    const cosT = Math.cos(AMB_TILT);
+    const sinT = Math.sin(AMB_TILT);
+    for (const v of this.vehicles) {
+      for (const L of v.lamps) {
+        if (!L.beams || !(L.level > 0.01) || (this.touch && L.group === 'front')) continue;
+        for (const b of L.beams) {
+          dir.copy(b.n).multiplyScalar(cosT);
+          dir.y -= sinT;
+          put(b.o, dir, b.r, AMB_HALF, L.tint, L.level * AMB_GAIN * (L.colour === 'white' ? AMB_WHITE : 1));
+        }
+      }
+    }
     this.beamGeo.instanceCount = count;
     this.spotGeo.instanceCount = count;
     for (const a of Object.values(attr)) a.needsUpdate = true;
@@ -1597,7 +1673,8 @@ export class Rave {
         }
         if (calm && L.colour === 'white' && (L.group === 'left' || L.group === 'right' || L.group === 'front' || L.group === 'rear')) lv *= 0.2;
         const steady = L.group === 'marker' || L.group === 'head';
-        L.mat.emissiveIntensity = (LAMP[L.colour] ?? 80) * lv * (steady ? 1 : dim * dark);
+        L.level = lv * (steady ? 1 : dim * dark);       // (its shaft's, AMB_*)
+        L.mat.emissiveIntensity = (LAMP[L.colour] ?? 80) * L.level;
       }
     }
   }
