@@ -238,7 +238,7 @@ export class Rave {
 
     // the songs and the clock
     this.songs = PLAYLIST.map((q) => ({ name: q.name, program: q.program, url: `${RAVE_DIR}${q.name}.m4a`,
-      map: { ...q.map }, bars: [], info: [], gain: 1, el: null, start: 0,
+      map: { ...q.map }, bars: [], info: [], gain: 1, start: 0,
       meta: { artist: q.artist, title: q.title } }));
     this._times();
     this.cur = 0;               // the song the clock's in
@@ -310,66 +310,79 @@ export class Rave {
 
   // ---------------------------------------------------------------------------------------------------------- audio
 
-  // inside the first tap or click (Sound.init): an <audio> per song and their way into the graph; each played and paused
-  // straight away, muted, so iOS lets it start later (when the player walks in, when the one before ends) without a tap
+  // inside the first tap or click (Sound.init): the playlist's one <audio> and its way into the graph, played and paused
+  // straight away, muted, so iOS lets it start later (when the player walks in, when the next song starts) without a
+  // tap. One element for every song, its src the song the clock's in (user 2026-12-10, after the second song: "they
+  // both start playing when i play the game on my phone, but not on my computer": an <audio> per song, each unlocked
+  // that way, could be left playing on a phone, and they shared the gain). It's muted whenever it isn't meant to be
+  // heard, and paused again if it starts playing when it shouldn't
   initAudio(ctx, dest) {
     if (this.gain) return;
     this.ctx = ctx;
     this.gain = ctx.createGain();
     this.gain.gain.value = 0;
     this.gain.connect(dest);
+    const el = this.audio = new Audio();
+    el.preload = 'auto';
+    el.loop = false;
+    el.playsInline = true;
+    this.audioSong = this.cur;
+    el.src = this.songs[this.cur].url;
+    ctx.createMediaElementSource(el).connect(this.gain);
+    el.addEventListener('playing', () => { if (!this._wanted()) el.pause(); });
+    el.muted = true;
     this.unlocking = true;
-    let pending = this.songs.length;
     const unlocked = () => {
-      if (--pending > 0) return;
       this.unlocking = false;
-      for (const s of this.songs) s.el.muted = false;
+      if (!this._wanted()) el.pause();
       if (this.want && ctx.state === 'running') this._play();
     };
-    for (const s of this.songs) {
-      const el = s.el = new Audio(s.url);
-      el.preload = s === this.songs[this.cur] ? 'auto' : 'metadata';
-      el.loop = false;
-      el.playsInline = true;
-      ctx.createMediaElementSource(el).connect(this.gain);
-      el.muted = true;
-      const p = el.play();
-      if (p) {
-        p.then(() => { el.pause(); unlocked(); }).catch((e) => {
-          if (e.name !== 'AbortError') console.warn(`rave: ${s.name} couldn't be unlocked:`, e.message);
-          unlocked();
-        });
-      } else {
-        el.pause();
+    const p = el.play();
+    if (p) {
+      p.then(() => { el.pause(); unlocked(); }).catch((e) => {
+        if (e.name !== 'AbortError') console.warn('rave: the song couldn\'t be unlocked:', e.message);
         unlocked();
-      }
+      });
+    } else {
+      el.pause();
+      unlocked();
     }
     // the game pauses by suspending the context: an <audio> would play on unheard (and come back further on)
     ctx.addEventListener('statechange', () => {
       if (this.unlocking) return;
       if (ctx.state === 'running') {
-        if ((this.want || this.level > 0) && this._el().paused) this._play();
-      } else for (const s of this.songs) if (!s.el.paused) s.el.pause();
+        if (this._wanted() && el.paused) this._play();
+      } else if (!el.paused) el.pause();
     });
     if (this.inside) this._enter();
   }
 
-  // the song the clock's in, its <audio>
+  // should the song be heard: you're in (or it's fading out after you), and the game's running
+  _wanted() {
+    return !this.unlocking && (this.want || this.level > 0) && this.ctx?.state === 'running';
+  }
+
+  // the <audio>, if it holds the song the clock's in
   _el() {
-    return this.songs[this.cur].el;
+    return this.audio && this.audioSong === this.cur ? this.audio : null;
   }
 
   get el() {                    // (the harness's lock check)
-    return this._el();
+    return this.audio || null;
   }
 
   // the <audio> of the song the clock's in, from where the clock is (and a little ahead: it takes about LEAD to start);
   // any other stopped
   _play() {
     const song = this.songs[this.cur];
-    const el = song.el;
+    const el = this.audio;
     if (!el || this.ctx.state !== 'running') return;
-    for (const s of this.songs) if (s !== song && !s.el.paused) s.el.pause();
+    if (this.audioSong !== this.cur) {          // (another song's in it: this one's loaded)
+      el.pause();
+      this.audioSong = this.cur;
+      el.src = song.url;
+    }
+    el.muted = false;
     const to = THREE.MathUtils.clamp(this.vt - song.start + LEAD, 0, Math.max(0, song.map.duration - 0.05));
     const seek = () => { try { el.currentTime = to; } catch { /* not seekable yet */ } };
     el.preload = 'auto';
@@ -382,13 +395,14 @@ export class Rave {
 
   _enter() {
     this.want = true;
-    const el = this._el();
+    const el = this.audio;
     if (!el) return;
-    if (this.level <= 0 || el.paused) {
+    const paused = el.paused || this.audioSong !== this.cur;
+    if (this.level <= 0 || paused) {
       this.startedAt = performance.now() / 1000;
       try { this.onSongStart?.(this.song); } catch (e) { console.error(e); }
     }
-    if (el.paused && !this.unlocking) this._play();
+    if (paused && !this.unlocking) this._play();
   }
 
   _leave() {
@@ -415,7 +429,6 @@ export class Rave {
     let i = this.songs.findIndex((s) => this.vt >= s.start && this.vt < s.start + s.map.duration);
     if (i < 0) i = 0;
     if (i === this.cur) return;
-    const was = this.songs[this.cur];
     this.cur = i;
     const song = this.songs[i];
     this.song = song.meta;
@@ -425,11 +438,8 @@ export class Rave {
     this.lastCt = -1;
     this.offset = 0;
     this._drawTitle();
-    if (was.el && !was.el.paused) was.el.pause();
-    // (the one after it loads while this one plays)
-    const next = this.songs[(i + 1) % this.songs.length];
-    if (next.el && next !== song) next.el.preload = 'auto';
-    if (this.want && song.el && !this.unlocking && this.ctx?.state === 'running') {
+    if (this.audio && !this.audio.paused) this.audio.pause();      // (the song before: ended, or skipped past)
+    if (this.want && this.audio && !this.unlocking && this.ctx?.state === 'running') {
       this.startedAt = performance.now() / 1000;
       try { this.onSongStart?.(this.song); } catch (e) { console.error(e); }
       this._play();
@@ -441,7 +451,7 @@ export class Rave {
   // at a song's end, on into the next
   _clock(dt) {
     const song = this.songs[this.cur];
-    const el = song.el;
+    const el = this._el();
     const running = el && !this.unlocking && this.ctx.state === 'running' && !el.paused && !el.seeking &&
       el.readyState >= 3;
     if (!running) {
@@ -498,7 +508,10 @@ export class Rave {
     this.playing = !!(this.want && el && !this.unlocking && !el.paused && this.ctx.state === 'running');
     if (!el) return;
     this.gain.gain.setTargetAtTime(SONG_GAIN * this.songs[this.cur].gain * this.level, this.ctx.currentTime, 0.03);
-    if (!this.want && this.fadeT <= 0 && !el.paused && !this.unlocking) el.pause();
+    if (!this.want && this.fadeT <= 0 && !el.paused && !this.unlocking) {
+      el.pause();
+      el.muted = true;          // (until it's meant to be heard again)
+    }
   }
 
   // test hooks: put the clock at a time in the playlist (s), or into a song by name, while no song's playing
