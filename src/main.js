@@ -111,25 +111,43 @@ const dj = world.bay?.layout.dj_cm ? new DJ({ scene, gltf: world.loader, at: u2t
 // they load after the start; one without a dance borrows it from another once they're all in)
 const dancers = (world.bay?.dancers || []).map((d, index) => new Dancer({ scene, gltf: world.loader, index, ...d }));
 Promise.all(dancers.map((d) => d.loaded)).then(() => borrowDances(dancers)).catch((e) => console.warn('dancers:', e));
+// (they walk in the Thriller remix: the player's pushed out of each, where it is; and its lights find them, the zombie
+// plant at the wedge's point most of all)
+for (const d of dancers) world.bodies.push({ p: d.group.position, r: 0.3, h: 1.8 });
+if (rave) {
+  rave.spots = dancers.map((d) => d.group.position);
+  rave.focus = dancers.find((d) => d.name === 'plant')?.group.position || null;
+  // a test hook: ?song=thriller (and &at=s into it) starts the bay's playlist there
+  if (params.get('song')) rave.ready.then(() => rave.setSong(params.get('song'), +(params.get('at') || 0)));
+}
 // the bay's song's "now playing" card (#np): its artist, title, cover and (if it has one) a link, from its beat map;
 // big for BIG_FOR s as it fades in, then small while it plays; its link clickable on the pause screen (a computer: the
 // mouse is locked while playing), on a phone a tap any time (the game pauses as the page goes to the background)
+// The playlist's songs each their own (rave.js's song: { artist, title, cover, link }), set as each starts
 const np = document.getElementById('np');
 const NP_BIG_FOR = 8;
 let npSince = -1;
-if (world.bay) {
-  fetch(import.meta.env.BASE_URL + 'assets/audio/rave/work_it.json').then((r) => r.json()).then((m) => {
-    np.querySelector('b').textContent = m.title || '';
-    np.querySelector('span').textContent = m.artist || '';
-    const img = np.querySelector('img');
-    if (m.cover) img.src = import.meta.env.BASE_URL + 'assets/audio/rave/' + m.cover;
-    else img.remove();
-    if (m.link) {
-      np.href = m.link;
-      np.classList.add('link');
-      np.title = `${m.title} by ${m.artist}`;
-    }
-  }).catch((e) => console.warn('now playing:', e));
+const npImg = np.querySelector('img');
+const setCard = (m) => {
+  np.querySelector('b').textContent = m.title || '';
+  np.querySelector('span').textContent = m.artist || '';
+  if (m.cover) npImg.src = m.cover;
+  npImg.style.display = m.cover ? '' : 'none';
+  if (m.link) {
+    np.href = m.link;
+    np.title = `${m.title} by ${m.artist}`;
+  } else {
+    np.removeAttribute('href');
+    np.removeAttribute('title');
+  }
+  np.classList.toggle('link', !!m.link);
+};
+if (rave) {
+  rave.ready.then(() => setCard(rave.song)).catch((e) => console.warn('now playing:', e));
+  rave.onSongStart = (m) => {
+    setCard(m);
+    npSince = 0;              // (big again for the next song)
+  };
 }
 const nowPlaying = (level, active, frame) => {
   const on = level > 0.05;

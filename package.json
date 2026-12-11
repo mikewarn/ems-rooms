@@ -14,7 +14,8 @@
     "preview": "vite preview",
     "rave-audio": "node tools/blender.mjs tools/make_rave_audio.py",
     "dj": "node tools/blender.mjs tools/export_dj.py",
-    "dancer": "node tools/blender.mjs tools/export_dancer.py"
+    "dancer": "node tools/blender.mjs tools/export_dancer.py",
+    "brand": "node tools/blender.mjs tools/make_brand_logo.py"
   },
   "dependencies": {
     "three": "^0.187.0",

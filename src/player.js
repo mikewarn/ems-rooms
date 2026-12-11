@@ -188,6 +188,20 @@ export class Player {
     };
     this.world.collider.geometry.boundsTree.shapecast(cast);
     this.world.runCollider?.geometry.boundsTree?.shapecast(cast);
+    // what moves (the dancers): upright cylinders the capsule's pushed out of, sideways
+    for (const b of this.world.bodies || []) {
+      const dx = s.start.x - b.p.x;
+      const dz = s.start.z - b.p.z;
+      const min = RADIUS + b.r;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= min * min || s.end.y < b.p.y || s.start.y > b.p.y + (b.h ?? 1.8)) continue;
+      const d = Math.sqrt(d2);
+      const [nx, nz] = d > 1e-4 ? [dx / d, dz / d] : [1, 0];
+      s.start.x += nx * (min - d);
+      s.start.z += nz * (min - d);
+      s.end.x += nx * (min - d);
+      s.end.z += nz * (min - d);
+    }
     const delta = this._v.copy(s.start).sub(this.seg.start).sub(this.pos);
     this.onGround = delta.y > Math.abs(dt * this.vel.y * 0.25);
     const off = Math.max(0, delta.length() - 1e-5);

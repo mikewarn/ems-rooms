@@ -22,12 +22,48 @@ import sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SONG = os.path.join(ROOT, "source", "rave", "Enzo - Work It (SPOTISAVER).mp3")
-NAME = "work_it"
-# where the "now playing" card's LISTEN link goes (the artist's page, the track on a streaming service; the user's
-# choice); None: no link, the card only names it. The track on Spotify (user 2026-12-10), without the share link's
-# `si` (an id tied to whoever shared it)
-LINK = "https://open.spotify.com/track/1JQGJyG11ZcFkJAweA085f"
+# the songs, by name (public/assets/audio/rave/<name>.*): their source files in source/rave/ (the user's, not in the
+# repo); link: where the "now playing" card's LISTEN goes (the artist's page, the track on a streaming service; the
+# user's choice), None: no link, the card only names it; bpm: the tempo's prior (the autocorrelation's peak is looked
+# for near it). Work It's link: the track on Spotify (user 2026-12-10), without the share link's `si` (an id tied to
+# whoever shared it). The Thriller remix (user 2026-12-10: "create a dance routine and light animation specifically
+# for this remix of thriller"): their MP3, no link yet
+SONGS = {
+    "work_it": {"src": "Enzo - Work It (SPOTISAVER).mp3", "link": "https://open.spotify.com/track/1JQGJyG11ZcFkJAweA085f",
+                "bpm": 124},
+    # (its MP3 has no tags: the artist and title by hand; the remixer named in the title, user's file name)
+    "thriller": {"src": "Thriller (James Egbert Remix).mp3", "link": None, "bpm": 124,
+                 "artist": "Michael Jackson", "title": "Thriller (James Egbert Remix)",
+                 # its parts, by bar from the first downbeat (0.123 s; a bar 1.875 s), read off the audio 2026-12-10
+                 # (loudness, sub-bass, kick, the vocal band's level and how tonal it is, the stereo width, bar-to-bar
+                 # novelty and which earlier bar each is most like): [first bar, rave.js's kind, the part's name]
+                 # (src/routine.js dances to the names, rave.js lights them)
+                 "sections": [
+                     [0, "intro", "rise"],          # atmosphere and a kick, no bass
+                     [8, "groove", "creep"],        # the bass in
+                     [16, "build", "hush"],         # the kick out, then the bass (bar 18 has none), near silence at 19
+                     [20, "drop", "hit"],           # the drop lands (the biggest change in the song): 2 bars of hits
+                     [22, "drop", "claw"],          # the full beat, 8-bar phrases from here (the sub-bass at its most)
+                     [30, "drop", "shake"],
+                     [38, "groove", "verse"],       # tonal (the vocal band peaky), the sub a little down
+                     [46, "groove", "verse2"],
+                     [54, "drop", "chorus"],        # the vocal band at its loudest, centred
+                     [62, "groove", "interlude"],   # wide, no centre: like bars 8-15, the kick strong
+                     [70, "groove", "verse"],
+                     [78, "groove", "verse2"],
+                     [86, "drop", "chorus"],
+                     [94, "breakdown", "bridge"],   # level, no kick, narrowing to mono
+                     [102, "build", "climb"],       # the sub falling from 107, a noise riser at 108
+                     [110, "drop", "finale"],       # the vocal hook on every 4th bar (110, 114, 118, 122)
+                     [126, "drop", "claw"],         # the first drop again
+                     [134, "drop", "shake"],
+                     [142, "outro", "outro"],       # kick and bass, like bars 8-15; the sub fading from 150
+                 ]},
+}
+# every song as loud as Work It (the loudest tenth of its 50 ms windows' RMS, dBFS; it's played at rave.js's SONG_GAIN)
+REF_DB = -6.0               # (Work It's, measured 2026-12-10)
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+NAME = SONG = LINK = None
 OUT = os.path.join(ROOT, "public", "assets", "audio", "rave")
 TMP = os.path.join(ROOT, "build", "rave")
 SR = 44100
@@ -77,8 +113,8 @@ def envelopes(x):
     return full_f, low_f, low_e, high_e, rms, clap_f
 
 
-def tempo(env):
-    """the beat period in frames from the envelope's autocorrelation, 80-180 BPM, a mild preference for ~124"""
+def tempo(env, prior=124):
+    """the beat period in frames from the envelope's autocorrelation, 80-180 BPM, a mild preference for the prior"""
     e = env - env.mean()
     ac = np.correlate(e, e, "full")[len(e) - 1:]
     fps = SR / HOP
@@ -87,7 +123,7 @@ def tempo(env):
         lag = fps * 60 / bpm
         i = int(lag)
         v = ac[i] + (ac[i + 1] - ac[i]) * (lag - i)
-        v *= np.exp(-0.5 * (np.log2(bpm / 124) / 0.6) ** 2)
+        v *= np.exp(-0.5 * (np.log2(bpm / prior) / 0.6) ** 2)
         if v > score:
             best, score = bpm, v
     return best
@@ -151,7 +187,7 @@ def main():
     dur = len(x) / SR
     full_f, low_f, low_e, high_e, rms, clap_f = envelopes(x)
     fps = SR / HOP
-    bpm0 = tempo(full_f)
+    bpm0 = tempo(full_f, SONGS[NAME]["bpm"])
     bpm, phase = refine(low_f / (low_f.max() + 1e-9) + 0.3 * full_f / (full_f.max() + 1e-9), bpm0, dur)
     period = 60 / bpm
 
@@ -169,6 +205,9 @@ def main():
         alt.append((abs(a - b) / (a + b + 1e-9), off, a, b))
     alt.sort(reverse=True)
     _, off, a, b = alt[0]
+    claps = alt[0][0] >= 0.1            # (the Thriller remix has no clap on 2 and 4: the comb's phase stands)
+    if not claps:
+        off = 0.0
     # a beat with a clap (2 or 4), found before the phase wraps into the first beat (wrapping after it moved the beats'
     # indices by one: the bars came out a beat early, found 2026-12-10 against the drops' onsets)
     clap_beat = phase + off if a > b else phase + off + period
@@ -201,6 +240,18 @@ def main():
     down = max(cands, key=lambda o: rise[o::4].sum())
     print("downbeat: beat %d mod 4 (sub-bass rises %s)" % (down, ", ".join("%d: %.0f" % (o, rise[o::4].sum())
                                                                          for o in cands)))
+    if not claps:
+        # no claps to narrow it to two: of all four, the one the song's changes land on (the novelty between the 4
+        # beats either side of each beat, in its bands' loudness, its peaks only; the 20 biggest per offset; 2026-12-10,
+        # the Thriller remix: 89 against 41, 40 and 27)
+        bandsE = np.stack([np.log(np.array([at(e, t, t + period) for t in beats]) + 1e-9) for e in (low_e, high_e, rms)], 1)
+        nov = np.zeros(len(beats))
+        for k in range(4, len(beats) - 4):
+            nov[k] = np.linalg.norm(bandsE[k:k + 4].mean(0) - bandsE[k - 4:k].mean(0))
+        npk = np.array([nov[k] if nov[k] >= nov[max(0, k - 2):k + 3].max() else 0.0 for k in range(len(beats))])
+        score = [np.sort(npk[o::4])[-20:].sum() for o in range(4)]
+        down = int(np.argmax(score))
+        print("downbeat: beat %d mod 4 (no claps; novelty %s)" % (down, ", ".join("%.1f" % v for v in score)))
     first = beats[down] - 4 * period * int(beats[down] / (4 * period))      # the first downbeat in the song (>= 0)
     bars = []
     k = down % 4
@@ -227,6 +278,25 @@ def main():
         print(f"  {name:5s} " + "".join(" .:-=+*#%@"[min(9, int(v * 9.99))] for v in prof))
     print("        " + "".join("|" if i % 8 == 0 else " " for i in range(32)))
 
+    # where it ends: the last 50 ms over -50 dBFS, and half a second (the Thriller remix ends with 12 s of silence: a
+    # playlist would sit in it); cut there
+    w50 = int(0.05 * SR)
+    lv = 20 * np.log10(np.sqrt(np.array([np.mean(x[i:i + w50] ** 2) for i in range(0, len(x) - w50, w50)])) + 1e-9)
+    loud_idx = np.nonzero(lv > -50)[0]
+    end = min(dur, (loud_idx[-1] + 1) * 0.05 + 0.5) if len(loud_idx) else dur
+    end = end if end < dur - 2 else dur
+    loud_db = float(np.mean(np.sort(lv)[-max(1, len(lv) // 10):]))
+    gain = 1.0 if REF_DB is None else float(10 ** ((REF_DB - loud_db) / 20))
+    print(f"ends {end:.2f} s (of {dur:.2f}), loudness {loud_db:.1f} dBFS (its loudest tenth), gain {gain:.3f}")
+    if end < dur - 2:                   # (only a real silence: Work It's last 0.26 s are quiet too)
+        import wave
+        cut = os.path.join(TMP, NAME + "_cut.wav")
+        with wave.open(wav, "rb") as r, wave.open(cut, "wb") as w:
+            w.setparams(r.getparams())
+            w.writeframes(r.readframes(int(end * SR)))
+        wav = cut
+        dur = end
+
     os.makedirs(OUT, exist_ok=True)
     m4a = os.path.join(OUT, NAME + ".m4a")
     subprocess.run(["afconvert", "-f", "m4af", "-d", "aac@44100", "-b", str(BITRATE), wav, m4a], check=True)
@@ -243,11 +313,14 @@ def main():
                         os.path.join(OUT, cover_name)], check=True, capture_output=True)
     print("tags:", {k: tg.get(k) for k in ("TPE1", "TIT2", "TALB", "TYER", "TCON")}, "cover:", cover_name)
     meta = {
-        "artist": tg.get("TPE1", ""), "title": tg.get("TIT2", ""), "cover": cover_name, "link": LINK,
+        "artist": SONGS[NAME].get("artist") or tg.get("TPE1", ""), "title": SONGS[NAME].get("title") or tg.get("TIT2", ""),
+        "cover": cover_name, "link": LINK, "gain": round(gain, 3),
         "file": NAME + ".m4a", "duration": round(dur, 3), "bpm": round(bpm, 4), "first_beat": round(float(phase + late), 4),
         "first_downbeat": round(float(first + late), 4), "beats_per_bar": 4,
         "bars": [[round(float(v), 2) for v in b] for b in bars],     # per bar from the first downbeat: loud, kick, top
     }
+    if SONGS[NAME].get("sections"):
+        meta["sections"] = SONGS[NAME]["sections"]
     with open(os.path.join(OUT, NAME + ".json"), "w") as f:
         json.dump(meta, f, separators=(",", ":"))
     print("wrote", m4a, os.path.getsize(m4a) // 1024, "KB and", NAME + ".json")
@@ -256,5 +329,9 @@ def main():
         print(f"  bar {r:3d} @ {first + r * 4 * period:6.1f} s  " + "".join(str(min(9, int(b[1] * 10))) for b in bars[r:r + 16]))
 
 
-main()
+for NAME in [a for a in ARGS if not a.startswith("-")] or list(SONGS):
+    SONG = os.path.join(ROOT, "source", "rave", SONGS[NAME]["src"])
+    LINK = SONGS[NAME]["link"]
+    print(f"---- {NAME}: {SONGS[NAME]['src']}")
+    main()
 sys.exit(0)

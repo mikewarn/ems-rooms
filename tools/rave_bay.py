@@ -112,36 +112,15 @@ def speaker(mb, x0, x1, y0, y1, z0, z1, face_x):
     mb.bevel_box(face_x - 0.006, face_x, y0 + 0.03, y1 - 0.03, z0 + 0.03, z1 - 0.03, 0.004, "SpeakerGrille", segs=1)
 
 
-def star_of_life(mb, x, yc, zc, tip, w, mat):
-    """the Star of Life's six arms, flat on a face looking down -x at x: a hexagon in the middle (its corners where two
-    arms' edges meet, w out) and an arm out from each of its sides to tip"""
-    angs = [math.radians(90 + 60 * k) for k in range(6)]
-    inner = [(yc + w * math.cos(a + math.radians(30)), zc + w * math.sin(a + math.radians(30))) for a in angs]
-    mb.face([(x, y, z) for y, z in inner], (-1, 0, 0), mat, [(0, 0)] * 6)
-    for k, a in enumerate(angs):
-        d, n = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
-        i0, i1 = inner[k - 1], inner[k]
-        o0 = (yc + d[0] * tip - n[0] * w / 2, zc + d[1] * tip - n[1] * w / 2)
-        o1 = (yc + d[0] * tip + n[0] * w / 2, zc + d[1] * tip + n[1] * w / 2)
-        mb.face([(x, *i0), (x, *o0), (x, *o1), (x, *i1)], (-1, 0, 0), mat, [(0, 0)] * 4)
-
-
-def disc_x(mb, x, yc, zc, r0, r1, mat, seg=40):
-    """a ring (r0 > 0) or a disc (r0 = 0) flat on a face looking down -x at x"""
-    for k in range(seg):
-        a0, a1 = 2 * math.pi * k / seg, 2 * math.pi * (k + 1) / seg
-        p = [(x, yc + r * math.cos(a), zc + r * math.sin(a)) for r, a in ((r1, a0), (r1, a1), (r0, a1), (r0, a0))]
-        mb.face(p if r0 > 0 else p[:3], (-1, 0, 0), mat, [(0, 0)] * (4 if r0 > 0 else 3))
-
-
 def booth(shell, gear, bz, lid):
     """the DJ booth's detail (user 2026-12-10: "add more detail to the DJ table"). Its front (what the floor sees: the
-    table's top is above the eyes there): a steel frame round three bays, a lit Star of Life in a lit ring in the
-    middle (RaveStrip: the show's colours) with its rod, speaker grilles with steel slats either side, LED lines down
-    the dividers and along the kick plate. On top: the CDJs' screens, play and cue buttons, hot cue pads and tempo
+    table's top is above the eyes there): a steel frame round three bays, in the middle a dark panel in a lit frame
+    (RaveStrip: the show's colours) for the Burnout Badge Co badge (the game draws it: layout.bay.booth_logo; user
+    2026-12-10: "place this logo onto the center of the DJ booth instead of the star of life emblem"), speaker grilles
+    with steel slats either side, LED lines down the dividers and along the kick plate. On top: the CDJs' screens, play and cue buttons, hot cue pads and tempo
     faders; the mixer's knobs, level meters, channel faders and crossfader; the laptop's lid with a lit logo;
     headphones; the CDJs' cables over the back edge. Either end, a monitor speaker on a tripod stand, its drivers
-    toward the DJ."""
+    toward the DJ. Returns the badge's place: its middle (the panel's face), the most it may cover (w, h, m)."""
     F = 67.4                                            # the table's front face (looking -x, to the floor)
     z0, z1 = STAGE_Z, bz
     # the frame: a kick plate, a band under the top, the ends, two dividers
@@ -152,17 +131,14 @@ def booth(shell, gear, bz, lid):
         box(shell, F - 0.015, F, ya, yb, z0 + 0.08, z1 - 0.12, "Steel", skip=("x1",))
     for yc in (-0.5, 0.5):                              # (LED lines inset in the dividers' faces)
         box(shell, F - 0.017, F - 0.015, yc - 0.005, yc + 0.005, z0 + 0.12, z1 - 0.16, "RaveStrip", skip=("x1",))
-    # the middle bay: the Star of Life, lit, in a lit ring on a dark disc, the rod of Asclepius over it
+    # the middle bay: a dark panel in a lit frame, the badge on it (rave.js draws it)
     zc = (z0 + 0.08 + z1 - 0.12) / 2
-    disc_x(shell, F - 0.004, 0.0, zc, 0.0, 0.33, "Gear")
-    disc_x(shell, F - 0.006, 0.0, zc, 0.3, 0.33, "RaveStrip")
-    star_of_life(shell, F - 0.008, 0.0, zc, 0.27, 0.13, "RaveStrip")
-    box(shell, F - 0.016, F - 0.009, -0.011, 0.011, zc - 0.21, zc + 0.19, "Cap", skip=("x1",))
-    box(shell, F - 0.018, F - 0.009, -0.02, 0.02, zc + 0.19, zc + 0.215, "Cap", skip=("x1",))
-    for k in range(5):                                  # (the snake, a zigzag of short bars up the rod)
-        zz = zc - 0.15 + 0.07 * k
-        side = 0.03 if k % 2 else -0.03
-        box(shell, F - 0.019, F - 0.016, min(0, side), max(0, side), zz, zz + 0.025, "Cap", skip=("x1",))
+    hw, hh, e = 0.44, 0.34, 0.012
+    box(shell, F - 0.006, F, -hw, hw, zc - hh, zc + hh, "Gear", skip=("x1",))
+    for ya, yb, za, zb in ((-hw, hw, zc + hh - e, zc + hh), (-hw, hw, zc - hh, zc - hh + e),
+                           (-hw, -hw + e, zc - hh, zc + hh), (hw - e, hw, zc - hh, zc + hh)):
+        box(shell, F - 0.008, F - 0.006, ya, yb, za, zb, "RaveStrip", skip=("x1",))
+    logo = {"at": (F - 0.006, 0.0, zc), "w": 2 * (hw - 0.03), "h": 2 * (hh - 0.03)}
     # the side bays: grilles with steel slats
     for sgn in (-1, 1):
         ya, yb = sorted((sgn * 0.56, sgn * 1.32))
@@ -232,6 +208,7 @@ def booth(shell, gear, bz, lid):
                      seg=16, outward=1)
         gear.revolve((67.8, face_y, 2.08), axis, [(0.02, 0.008), (0.0, 0.018)], "Chrome", seg=16, outward=1)
         box(shell, 67.636, 67.64, my - 0.01, my + 0.01, 2.13, 2.14, "RaveStrip", skip=("x1",))   # (its power light)
+    return logo
 
 
 def build(texts, door_h):
@@ -307,7 +284,7 @@ def build(texts, door_h):
     gear.bevel_box(67.98, 68.24, -1.36, -1.04, bz + 0.04, bz + 0.055, 0.004, "Gear", segs=1)
     pts = [(67.98, -1.04, bz + 0.06), (67.98, -1.36, bz + 0.06), (67.91, -1.36, bz + 0.3), (67.91, -1.04, bz + 0.3)]
     gear.face(pts, (0.96, 0, 0.28), "Screen", [(0, 0)] * 4)
-    booth(shell, gear, bz, pts)
+    logo = booth(shell, gear, bz, pts)
     # the LED wall's frame (the game draws its picture at SCREEN)
     sy0, sy1 = SCREEN["y"]
     sz0, sz1 = SCREEN["z"]
@@ -428,6 +405,10 @@ def build(texts, door_h):
         "blocks_cm": [cm(REAR_X, REAR_X + AMB_L, yc + AMB_Y0, yc + AMB_Y1, 0.0, AMB_H) for yc in (-AMB_Y, AMB_Y)],
         # the DJ (src/dj.js): on the deck behind the booth, facing the crowd (-x)
         "dj_cm": cm(68.5, 0.0, STAGE_Z),
+        # the Burnout Badge Co badge on the booth's front (rave.js): the panel's face's middle, facing the crowd, and
+        # the most it may cover
+        "booth_logo": {"at_cm": cm(*logo["at"]), "normal": [-1, 0, 0], "w_cm": round(logo["w"] * 100, 1),
+                       "h_cm": round(logo["h"] * 100, 1)},
         "screen": {"at_cm": cm(sx, 0.0, (sz0 + sz1) / 2), "normal": [-1, 0, 0], "w_cm": round((sy1 - sy0) * 100, 1),
                    "h_cm": round((sz1 - sz0) * 100, 1)},
         "heads": [{"at_cm": cm(hx, hy, HEAD_Z), "span": "front" if hx < 70 else "rear"} for hx, hy in HEADS],

@@ -157,20 +157,27 @@ export async function loadWorld(scene, onProgress,
     solid.push(b);
   }
   // the dancers (user 2026-12-10; dancer.js): on the dance floor (their spots as fractions of crowd_cm along x and y),
-  // off the line from the doorway to the stage's steps, each facing the doorway give or take (turn, rad); a box the size
-  // of each one's body solid (a dance sways the hips up to ~0.8 m about it)
+  // off the line from the doorway to the stage's steps, each facing the doorway give or take (turn, rad)
   // (the plant moved in from the dark corner by the left ambulance, 0.8 / 0.28, when the nurse and the angel came)
   const DANCE_SPOTS = [['debroid', 0.6, 0.65, 0], ['male', 0.33, 0.24, -0.35], ['plant', 0.55, 0.36, 0.2],
     ['nurse', 0.36, 0.8, 0.3], ['angel', 0.8, 0.75, -0.4]];
+  // and their places for the Thriller remix (user 2026-12-10: "Put the zombie character in the center of the 5 people";
+  // routine.js): a wedge facing the doorway, its point (the zombie plant) on the line from the doorway to the stage's
+  // steps; the next pair 0.9 m behind and 1.5 m out, the outer pair 1.8 m behind and 3 m out (cm from the doorway:
+  // into the bay, across it). They walk, so they aren't in the collider: each is a body the player's pushed out of
+  // (bodies: main.js keeps them where the dancers are)
+  const WEDGE = { plant: [390, 0], debroid: [480, -150], nurse: [480, 150], male: [570, -300], angel: [570, 300] };
   const dancers = BAY?.crowd_cm && BAY.door ? DANCE_SPOTS.map(([name, fx, fy, turn]) => {
     const [x0, x1, y0, y1] = BAY.crowd_cm;
     const at = u2t([x0 + fx * (x1 - x0), y0 + fy * (y1 - y0), 0]);
     const to = u2t(BAY.door.at_cm).sub(at);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.7, 0.6));
-    body.position.copy(at).setY(at.y + 0.85);
-    body.updateMatrixWorld(true);
-    solid.push(body);
-    return { name, at, yaw: Math.atan2(to.x, to.z) + turn };
+    const w = WEDGE[name];
+    const [dx, , dy] = BAY.door.normal;
+    const slot = w ? {
+      at: u2t([BAY.door.at_cm[0] + dx * w[0] - dy * w[1], BAY.door.at_cm[1] + dy * w[0] + dx * w[1], 0]),
+      yaw: Math.atan2(-dx, -dy),       // (facing back out of the doorway)
+    } : null;
+    return { name, at, yaw: Math.atan2(to.x, to.z) + turn, slot };
   }) : [];
   // storeys hidden only when the stairwells are their own meshes (else their walls, in the storeys' meshes, would
   // vanish from a hallway that looks into one from further off)
@@ -551,6 +558,7 @@ export async function loadWorld(scene, onProgress,
     scene, collider, runCollider, doors, locked, pools, start,
     stretchers,             // this run's in stretchers.spots ({ pos, yaw, storey, ceiling }); null without the model
     obstacles,              // what the pager goes over ({ list, version }: stretchers.js)
+    bodies: [],             // what moves and the player can't walk through: { p (its feet, three.js), r, h } (the dancers)
     // the storeys (bottom up: name, floor, ceiling, m; none in an older layout), the stairwells' boxes (three.js: x0,
     // x1, z0, z1 in plan, y0, y1), the storey a height is in, and which storeys are drawn now (all of them unless the
     // layout has both)
@@ -568,7 +576,7 @@ export async function loadWorld(scene, onProgress,
     // it's drawn now, whether p (the player's feet) is in it, where the pager waits meanwhile
     bay: BAY && {
       layout: BAY, washes: bayWashes, doors: bayDoors, djSpot,
-      dancers,              // [{ name, at, yaw }]: the dancers' spots (dancer.js)
+      dancers,              // [{ name, at, yaw, slot: { at, yaw } }]: the dancers' spots, their places in the wedge
       near: () => bayNear,
       inside: (p) => inPlan(bayBox.in, p) && p.y > -0.5 && p.y < BAY.box_cm[5] / 100,
       wait: u2t(BAY.wait_cm),

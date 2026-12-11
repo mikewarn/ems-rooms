@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LED wall: brand scenes</title>
+  <!-- The LED wall's Burnout Badge Co scenes (src/ledbrand.js) on their own: see led_brand_harness.js. Not part of the game. -->
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; }
+    #hud { position: fixed; left: 8px; top: 8px; font: 12px/1.35 Menlo, monospace; color: #cfd; white-space: pre;
+      pointer-events: none; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+    body.clean #hud { display: none; }
+  </style>
+</head>
+<body>
+  <div id="hud"></div>
+  <script type="module" src="./led_brand_harness.js"></script>
+</body>
+</html>

@@ -10,7 +10,10 @@
 // along the list and a couple of bars into the dance from the others, so they don't move in unison. The sway (IDLE)
 // in the song's intro and outro and while it isn't heard (outside, paused). A dancer without a dance borrows it from
 // one that has it, retargeted onto its own skeleton (borrowDances: Debroid's download has no dance_06).
+// The Thriller remix (user 2026-12-10) has its own routine, all of them together, in a wedge round the zombie plant
+// (routine.js: they walk there and back, posed every frame), handed over from and back to the mixer over a beat.
 import * as THREE from 'three';
+import { Puppet, thriller } from './routine.js';
 
 // who: their file (public/assets/dancers/<name>.glb) and height (m; the models are ~1 m tall)
 export const CAST = {
@@ -38,10 +41,14 @@ const _v = new THREE.Vector3();
 
 export class Dancer {
   // name: CAST's; at: their feet (three.js); yaw: rad about +y, the way they face (0: +z); index: their place in the
-  // crowd (spreads them through the dances)
-  constructor({ scene, gltf, name, at, yaw, index = 0 }) {
+  // crowd (spreads them through the dances); slot: their place in the Thriller remix's wedge ({ at, yaw }; world.js)
+  constructor({ scene, gltf, name, at, yaw, index = 0, slot = null }) {
     this.name = name;
     this.index = index;
+    this.home = { at: at.clone(), yaw };
+    this.slot = slot;
+    this.wProc = 0;           // 0..1: how much of the pose is the routine's (routine.js) rather than the mixer's
+    this.frame = undefined;   // the routine's last answer (reused)
     this.height = CAST[name]?.height ?? 1.75;
     this.group = new THREE.Group();
     this.group.position.copy(at);
@@ -100,6 +107,11 @@ export class Dancer {
         o.frustumCulled = false;      // (a skinned mesh's bounds are its bind pose's)
       }
     });
+    // (the routine's rig, from the rest pose: before the mixer touches it)
+    this.puppet = new Puppet(this.group, bones, this.height);
+    this.boneList = Object.values(bones);
+    this.snapQ = this.boneList.map(() => new THREE.Quaternion());
+    this.snapP = new THREE.Vector3();
     this.mixer = new THREE.AnimationMixer(model);
     for (const clip of g.animations) this.add(clip);
     if (!Object.keys(this.actions).length) {
@@ -133,6 +145,41 @@ export class Dancer {
   update(dt, beat, near) {
     this.group.visible = near && this.ready;
     if (!this.group.visible || !beat) return;
+    // where they stand and how much the routine poses them: the Thriller remix's (walking to the wedge and back,
+    // its moves), else their own spot and the mixer
+    const thr = beat.song === 'thriller' && this.slot && this.puppet?.ok;
+    const f = thr ? (this.frame = thriller(this, beat, this.frame)) : null;
+    if (f) {
+      this.group.position.copy(f.at);
+      this.group.rotation.y = f.yaw + (f.proc && f.pose ? f.pose.spin : 0);
+      if (f.pose) {
+        this.lastPose = f.pose;
+        this.lastFeet = f.feet;
+      }
+    } else {
+      this.group.position.copy(this.home.at);
+      this.group.rotation.y = this.home.yaw;
+    }
+    const per = 60 / (beat.bpm || 128);
+    this.wProc += THREE.MathUtils.clamp((f?.proc ? 1 : 0) - this.wProc, -dt / per, dt / per);
+    if (this.wProc < 1) this.mix(beat);
+    if (this.wProc > 0 && this.lastPose) {
+      const blend = this.wProc < 1;
+      if (blend) {
+        this.boneList.forEach((o, i) => this.snapQ[i].copy(o.quaternion));
+        this.snapP.copy(this.puppet.b.hips.position);
+      }
+      this.puppet.solve(this.lastPose, f?.proc ? f.feet : this.lastFeet);
+      if (blend) {
+        const w = this.wProc;
+        this.boneList.forEach((o, i) => o.quaternion.slerpQuaternions(this.snapQ[i], o.quaternion.clone(), w));
+        this.puppet.b.hips.position.lerpVectors(this.snapP, this.puppet.b.hips.position.clone(), w);
+      }
+    }
+  }
+
+  // the mixer's pose: Tripo's dances, locked to the beat
+  mix(beat) {
     const b = Math.floor(beat.beat ?? 0) + (beat.phase ?? 0);       // the song's beats, a float
     // the clock jumped (the song looped back to its start, the bay drawn again after a while): start afresh (else the
     // fade's start, now in the future, held every dance at no weight: the rest pose, a T)

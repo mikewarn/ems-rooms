@@ -1,16 +1,19 @@
 // The ambulance bay's rave: the show tools/rave_bay.py's static bay doesn't hold (user, 2026-12-10: "a high energy EDM
 // rave is taking place with flashing lights and people dancing to the BPM of the song", in "a large garage bay",
 // "place two of the ambulances ... as parts of the stage"; their song fades in after the player enters the room).
-//   the song     work_it.m4a streamed through Web Audio (an <audio>, as music.js: decoded whole it'd be ~70 MB), unlocked
-//                in the first tap or click (initAudio), started when the player walks in, from where the show's got
-//                to, faded in over FADE_IN and out over FADE_OUT when they leave; paused while the AudioContext is
-//   the clock    the song's time, always running (the lights party before you're in, seen through the doors' panels):
-//                a virtual time from the game's start, looping, while the song isn't heard; the <audio>'s own while
-//                it is (smoothed: it reports in steps), less the output latency. The beat map (work_it.json: bpm, the
-//                first beat and downbeat, per bar loud / kick / top) is turned into sections (intro, groove, breakdown,
-//                build, drop, outro); beat() hands the clock to anything else that moves to the music (the dancers, the
-//                DJ)
-//   the lights   moving heads hung under the truss (pan / tilt patterns by section, locked to the bars) and their beams
+//   the songs    a playlist (PLAYLIST: Work It, then the Thriller remix, round and round), each streamed through Web
+//                Audio (an <audio> each, as music.js: decoded whole one'd be ~70 MB), unlocked in the first tap or click
+//                (initAudio), started when the player walks in, from where the show's got to, faded in over FADE_IN and
+//                out over FADE_OUT when they leave; paused while the AudioContext is; the next one started as one ends
+//   the clock    the playlist's time, always running (the lights party before you're in, seen through the doors'
+//                panels): a virtual time from the game's start, round and round, while no song's heard; the playing
+//                <audio>'s own while one is (smoothed: it reports in steps), less the output latency. Each song's beat
+//                map (<name>.json: bpm, the first beat and downbeat, per bar loud / kick / top; the Thriller remix's
+//                parts by hand) is turned into sections (intro, groove, breakdown, build, drop, outro; each with a part's
+//                name); beat() hands the clock to anything else that moves to the music (the dancers, the DJ)
+//   the lights   each song its own programme (PROGRAMS: the rave's, and the Thriller remix's: moonlight searchlights,
+//                lightning, spotlights on the lead zombie, blood red and toxic green, a graveyard on the LED wall);
+//                moving heads hung under the truss (pan / tilt patterns by section, locked to the bars) and their beams
 //                (additive cones, soft-edged, through the haze) with soft spots where they land; lasers (fans, sheets,
 //                cones and scans of thin lines, a dot where each lands); the LED wall's picture (a shader: the Star of
 //                Life, an ECG trace, a tunnel, bars, chevrons, ...; the song's artist and title every so often, user
@@ -23,15 +26,25 @@
 // calls, the ambulances' own primitives on top. Positions in layout.bay are Unreal's cm (x, y on the floor, z up).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BRAND_GLSL, brandUniforms } from './ledbrand.js';
 
 const BASE = import.meta.env.BASE_URL;
-const SONG_URL = `${BASE}assets/audio/rave/work_it.m4a`;
-const MAP_URL = `${BASE}assets/audio/rave/work_it.json`;
+const RAVE_DIR = `${BASE}assets/audio/rave/`;
 const AMBULANCE_URL = `${BASE}assets/ambulance.glb`;
-const SONG = { artist: 'Enzo', title: 'Work It' };     // until the beat map gives them (artist, title; cover, link)
+// the playlist, in order, round and round (user 2026-12-10: Enzo's "Work It"; then the Thriller remix, "create a dance
+// routine and light animation specifically for this remix of thriller"): public/assets/audio/rave/<name>.m4a and
+// .json (its beat map, tools/make_rave_audio.py); the light show each gets (PROGRAMS); until its beat map's in, what
+// it said 2026-12-10
+export const PLAYLIST = [
+  { name: 'work_it', program: 'rave', artist: 'Enzo', title: 'Work It',
+    map: { bpm: 128.0005, beat0: 0.0508, down0: 0.5196, bpb: 4, duration: 204.661 } },
+  { name: 'thriller', program: 'thriller', artist: 'Michael Jackson', title: 'Thriller (James Egbert Remix)',
+    map: { bpm: 127.998, beat0: 0.1112, down0: 0.1112, bpb: 4, duration: 307.6 } },
+];
 
 // ---- the song
-const SONG_GAIN = 0.5;      // at full (it's mastered loud: ~-8 dB RMS in the drops; the game's music sits ~-29 dB)
+const SONG_GAIN = 0.5;      // at full (it's mastered loud: ~-8 dB RMS in the drops; the game's music sits ~-29 dB); each
+                            // song times its own gain (the beat map's: as loud as Work It)
 const FADE_IN = 3;          // s, once the player's in
 const FADE_OUT = 1.5;       // s, once they've left (then it's paused)
 const RESYNC = 0.04;        // s: the clock re-anchors on the <audio>'s time when it's drifted further than this
@@ -52,6 +65,7 @@ const LENS_NITS = 260;      // a head's lens (blooms: the bloom's threshold is 4
 const SPOT_GAIN = 5;        // a beam's spot where it lands, for a 0.5 m spot
 const LASER_NITS = 160;     // a laser line's core
 const LED_NITS = 20;        // the LED wall's picture at full (its white peaks bloom on the kick)
+const LOGO_NITS = 6;        // the booth's badge, lit from behind a little (a light box)
 const LAMP = { red: 25, white: 60, blue: 50, amber: 30 };      // the ambulances' lamps lit (emissive intensity; much
                                                                // brighter and ACES turns the reds salmon, the blues lilac)
 const LAMP_TINT = { red: [1, 0.02, 0.02], white: [1, 1, 1], blue: [0.05, 0.2, 1], amber: [1, 0.45, 0] };   // as export_ambulance.py's previews
@@ -64,6 +78,9 @@ const COL = {
   red: [1, 0.03, 0.02], blue: [0.03, 0.12, 1], cyan: [0, 0.7, 1], magenta: [1, 0.03, 0.55], purple: [0.5, 0.05, 1],
   amber: [1, 0.42, 0.03], white: [1, 0.92, 0.85], cold: [0.7, 0.82, 1], green: [0.08, 1, 0.12], pink: [1, 0.2, 0.45],
   uv: [0.22, 0.02, 1], yellow: [1, 0.8, 0.02],
+  // the Thriller remix's
+  blood: [0.8, 0, 0.015], toxic: [0.3, 1, 0.03], moon: [0.5, 0.62, 1], violet: [0.33, 0.02, 0.85], orange: [1, 0.2, 0],
+  bone: [0.95, 0.86, 0.66],
 };
 const PALETTES = {
   intro: [['blue', 'purple'], ['uv', 'cyan']],
@@ -83,12 +100,55 @@ const HEADS = { intro: ['drift', 'wave'], groove: ['wave', 'drift'], breakdown: 
 const LASERS = { intro: [null], groove: ['fan'], breakdown: ['sheet'], build: ['fan'],
   drop: ['fan', 'cone', 'sheet', 'scan', 'fan', 'chase'], outro: [null] };
 // the LED wall's scenes (the shader's uScene): 0 ECG, 1 Star of Life, 2 tunnel, 3 bars, 4 chevrons, 5 checker, 6 plasma,
-// 7 burst
-const LED = { intro: [0, 1], groove: [3, 0], breakdown: [6, 1], build: [2], drop: [1, 4, 3, 7, 5, 2, 0], outro: [1] };
-const LED_GENTLE = { 5: 6, 7: 1 };   // with prefers-reduced-motion: no checker flipping each beat, no bursts
+// 7 burst (8-11 the Thriller remix's, below); 20-25 Burnout Badge Co's (src/ledbrand.js; user 2026-12-10: "make visuals
+// for the LED sign in the background that have colors and elements that support this logo"): 20 the crest (the full
+// logo), 21 the badge with its wings, 22 a hexagon hive, 23 the crossed swords, 24 the Star of Life beating, 25 the
+// wordmark's banners. A drop opens on the badge
+const LED = { intro: [0, 20, 1], groove: [3, 22, 0, 25], breakdown: [6, 24, 1, 20], build: [2, 22],
+  drop: [21, 1, 4, 23, 3, 7, 25, 5, 2, 0], outro: [20, 1] };
+const LED_GENTLE = { 5: 6, 7: 1, 10: 8 };   // with prefers-reduced-motion: no checker flipping each beat, no bursts, no storm
 // how bright and lively each kind of section is
 const ENERGY = { intro: 0.3, groove: 0.45, breakdown: 0.2, build: 0.45, drop: 1, outro: 0.3 };
 const PULSE = { intro: 0.5, groove: 0.7, breakdown: 0.3, build: 0.8, drop: 1, outro: 0.3 };    // the kick's flash on them
+
+// each song's show (PLAYLIST's program): the tables above are the rave's (by section); the Thriller remix's are by its
+// parts (user 2026-12-10: "create a dance routine and light animation specifically for this remix of thriller"): the
+// heads as moonlit searchlights while the zombies gather, all on the lead zombie for the hits (pin), raking across the
+// line with their claws, a head on each dancer (crowd); green laser mist low over the floor; lightning (the strobes,
+// once and again dimmer); blood red, toxic green, violet and moonlight; on the LED wall a graveyard under a full moon,
+// eyes in the dark, a storm, the monitor flatlining (8-11)
+const PROGRAMS = {
+  rave: { name: 'rave', palettes: PALETTES, laserCols: LASER_COLS, heads: HEADS, lasers: LASERS, led: LED,
+    energy: ENERGY, pulse: PULSE },
+  thriller: {
+    name: 'thriller',
+    palettes: {
+      rise: [['moon', 'violet']], creep: [['toxic', 'violet'], ['moon', 'blood']], hush: [['blood', 'moon']],
+      hit: [['bone', 'blood']], claw: [['blood', 'toxic'], ['violet', 'toxic']], shake: [['orange', 'violet'], ['blood', 'moon']],
+      verse: [['toxic', 'violet'], ['violet', 'moon']], verse2: [['blood', 'violet'], ['orange', 'blood']],
+      chorus: [['blood', 'bone'], ['toxic', 'blood']], interlude: [['violet', 'moon'], ['toxic', 'violet']],
+      bridge: [['violet', 'moon']], climb: [['blood', 'moon'], ['bone', 'blood']],
+      finale: [['blood', 'toxic'], ['bone', 'violet'], ['toxic', 'blood'], ['orange', 'blood']],
+      outro: [['moon', 'violet']], default: [['blood', 'violet']],
+    },
+    heads: { rise: ['search'], creep: ['search', 'drift'], hush: ['pin'], hit: ['pin'], claw: ['rake', 'cross'],
+      shake: ['circle', 'crowd'], verse: ['crowd', 'search'], verse2: ['wave', 'crowd'], chorus: ['pin', 'breathe', 'circle'],
+      interlude: ['search', 'sky'], bridge: ['sky', 'drift'], climb: ['build'], finale: ['pin', 'rake', 'cross', 'crowd'],
+      outro: ['search'], default: ['drift'] },
+    lasers: { rise: [null], creep: ['mist'], hush: [null], hit: ['cone'], claw: ['fan', 'scan'], shake: ['chase', 'sheet'],
+      verse: ['mist'], verse2: ['mist', 'sheet'], chorus: ['fan', 'cone'], interlude: ['mist'], bridge: ['mist'],
+      climb: ['fan'], finale: ['fan', 'cone', 'scan', 'chase'], outro: ['mist'], default: ['mist'] },
+    laserCols: { hit: ['blood'], claw: ['toxic', 'blood'], shake: ['violet', 'toxic'], chorus: ['blood', 'toxic'],
+      finale: ['toxic', 'blood', 'violet', 'toxic'], default: ['toxic'] },
+    led: { rise: [11, 8], creep: [8, 9], hush: [11], hit: [10], claw: [9, 7], shake: [10, 6], verse: [8, 9],
+      verse2: [6, 9], chorus: [11, 7], interlude: [9, 8], bridge: [8], climb: [2], finale: [10, 9, 7, 11], outro: [8, 20],
+      default: [8] },
+    energy: { intro: 0.25, groove: 0.55, breakdown: 0.25, build: 0.45, drop: 1, outro: 0.3 },
+    pulse: { intro: 0.35, groove: 0.7, breakdown: 0.3, build: 0.8, drop: 1, outro: 0.3 },
+  },
+};
+// a programme's list for this part of the song: by its part, else its section's kind
+const pick = (table, st) => table[st.part] || table[st.section] || table.default || Object.values(table)[0];
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -137,6 +197,16 @@ function sections(bars) {
   return out;
 }
 
+// a song's parts by hand (its beat map's `sections`: [first bar, kind, part], the Thriller remix's), per bar as above
+function authored(list, nBars) {
+  const out = [];
+  list.forEach(([start, kind, part], k) => {
+    const end = k + 1 < list.length ? list[k + 1][0] : Math.max(nBars, start + 1);
+    for (let b = start; b < end; b++) out[b] = { kind, start, len: end - start, id: k, part };
+  });
+  return out;
+}
+
 export class Rave {
   // scene: the game's; bay: layout.bay; u2t: Unreal cm -> three.js; materialFor: materials.js's; gltf: a GLTFLoader with
   // Draco set (for the ambulances; none loaded without it); touch: a phone (fewer beams and lasers); washes: the
@@ -156,18 +226,24 @@ export class Rave {
       mq.addEventListener?.('change', () => { this.reduced = mq.matches; });
     } else this.reduced = reduced;
 
-    // the song and its clock
-    this.song = { ...SONG };
-    // (until the beat map's loaded: its values, 2026-12-10)
-    this.map = { bpm: 128.0005, beat0: 0.0508, down0: 0.5196, bpb: 4, duration: 204.661 };
-    this.bars = [];
-    this.info = [];
+    // the songs and the clock
+    this.songs = PLAYLIST.map((q) => ({ name: q.name, program: q.program, url: `${RAVE_DIR}${q.name}.m4a`,
+      map: { ...q.map }, bars: [], info: [], gain: 1, el: null, start: 0,
+      meta: { artist: q.artist, title: q.title } }));
+    this._times();
+    this.cur = 0;               // the song the clock's in
+    this.song = this.songs[0].meta;     // its artist, title, cover, link
+    this.prog = PROGRAMS[this.songs[0].program];
     this.level = 0;             // the song's fade, 0 .. 1 (its gain is SONG_GAIN times this)
     this.playing = false;       // the song's audible, fading in or at full
-    this.onSongStart = null;    // called each time the song starts fading in
-    this.el = null;
+    this.onSongStart = null;    // called each time a song starts fading in, and when the next starts while you're in
     this.ctx = null;
-    this.vt = 0;                // the clock: the song's time (s), heard
+    this.gain = null;
+    this.vt = 0;                // the clock: the playlist's time (s), heard
+    // where the Thriller remix's lights find the dancers (main.js sets them: three.js positions, their feet): the lead
+    // zombie, and all of them
+    this.focus = null;
+    this.spots = [];
     this.want = false;          // the player's in: the song should be playing
     this.inside = false;
     this.live = false;          // the clock's following the <audio>
@@ -177,10 +253,12 @@ export class Rave {
     this.offset = 0;            // the clock less the song's heard time, eased away
     this.startedAt = -1e9;      // performance.now() / 1000 the song last started fading in
     this.st = { time: 0, beat: 0, bar: 0, phase: 0, barPhase: 0, loud: 0, kick: 0, top: 0, energy: 0, pulse: 0,
-      section: 'intro', sectionBar: 0, sectionLen: 1, bpm: 128, playing: false };
+      section: 'intro', part: 'intro', sectionBar: 0, sectionLen: 1, bpm: 128, playing: false, song: 'work_it' };
 
     // the show's state
     this.flashAt = -1e9;        // wall time of the last strobe flash
+    this.flashGain = 1;         // how bright it was (a lightning's second flash is dimmer)
+    this.afterAt = 0;           // wall time of a lightning's second flash to come (0: none)
     this.lastBeat = null;       // the last whole beat seen (strobe cues)
     this.headPat = null;
     this.headPrev = null;
@@ -204,7 +282,8 @@ export class Rave {
     this._beams();
     this._lasers();
     this._screen();
-    this.ready = Promise.all([this._loadMap(), this._loadAmbulances(gltf)]);
+    this._boothLogo();
+    this.ready = Promise.all([this._loadMaps(), this._loadAmbulances(gltf)]);
 
     // scratch
     this._v = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
@@ -221,66 +300,85 @@ export class Rave {
 
   // ---------------------------------------------------------------------------------------------------------- audio
 
-  // inside the first tap or click (Sound.init): the <audio> and its way into the graph; played and paused straight away,
-  // muted, so iOS lets it start later (when the player walks in) without a tap
+  // inside the first tap or click (Sound.init): an <audio> per song and their way into the graph; each played and paused
+  // straight away, muted, so iOS lets it start later (when the player walks in, when the one before ends) without a tap
   initAudio(ctx, dest) {
-    if (this.el) return;
+    if (this.gain) return;
     this.ctx = ctx;
-    const el = this.el = new Audio(SONG_URL);
-    el.preload = 'auto';
-    el.loop = true;
-    el.playsInline = true;
     this.gain = ctx.createGain();
     this.gain.gain.value = 0;
-    ctx.createMediaElementSource(el).connect(this.gain).connect(dest);
-    el.muted = true;
+    this.gain.connect(dest);
     this.unlocking = true;
+    let pending = this.songs.length;
     const unlocked = () => {
+      if (--pending > 0) return;
       this.unlocking = false;
-      el.muted = false;
+      for (const s of this.songs) s.el.muted = false;
       if (this.want && ctx.state === 'running') this._play();
     };
-    const p = el.play();
-    if (p) {
-      p.then(() => { el.pause(); unlocked(); }).catch((e) => {
-        if (e.name !== 'AbortError') console.warn('rave: the song couldn\'t be unlocked:', e.message);
+    for (const s of this.songs) {
+      const el = s.el = new Audio(s.url);
+      el.preload = s === this.songs[this.cur] ? 'auto' : 'metadata';
+      el.loop = false;
+      el.playsInline = true;
+      ctx.createMediaElementSource(el).connect(this.gain);
+      el.muted = true;
+      const p = el.play();
+      if (p) {
+        p.then(() => { el.pause(); unlocked(); }).catch((e) => {
+          if (e.name !== 'AbortError') console.warn(`rave: ${s.name} couldn't be unlocked:`, e.message);
+          unlocked();
+        });
+      } else {
+        el.pause();
         unlocked();
-      });
-    } else {
-      el.pause();
-      unlocked();
+      }
     }
     // the game pauses by suspending the context: an <audio> would play on unheard (and come back further on)
     ctx.addEventListener('statechange', () => {
       if (this.unlocking) return;
       if (ctx.state === 'running') {
-        if ((this.want || this.level > 0) && el.paused) this._play();
-      } else if (!el.paused) el.pause();
+        if ((this.want || this.level > 0) && this._el().paused) this._play();
+      } else for (const s of this.songs) if (!s.el.paused) s.el.pause();
     });
     if (this.inside) this._enter();
   }
 
-  // the <audio> from where the clock is (and a little ahead: it takes about LEAD to start)
+  // the song the clock's in, its <audio>
+  _el() {
+    return this.songs[this.cur].el;
+  }
+
+  get el() {                    // (the harness's lock check)
+    return this._el();
+  }
+
+  // the <audio> of the song the clock's in, from where the clock is (and a little ahead: it takes about LEAD to start);
+  // any other stopped
   _play() {
-    const el = this.el;
+    const song = this.songs[this.cur];
+    const el = song.el;
     if (!el || this.ctx.state !== 'running') return;
-    const to = this._wrap(this.vt + LEAD);
+    for (const s of this.songs) if (s !== song && !s.el.paused) s.el.pause();
+    const to = THREE.MathUtils.clamp(this.vt - song.start + LEAD, 0, Math.max(0, song.map.duration - 0.05));
     const seek = () => { try { el.currentTime = to; } catch { /* not seekable yet */ } };
+    el.preload = 'auto';
     if (el.readyState >= 1) seek();
     else el.addEventListener('loadedmetadata', seek, { once: true });
     this.live = false;
     this.lastCt = -1;
-    el.play().catch((e) => { if (e.name !== 'AbortError') console.warn('rave: the song didn\'t start:', e.message); });
+    el.play().catch((e) => { if (e.name !== 'AbortError') console.warn(`rave: ${song.name} didn't start:`, e.message); });
   }
 
   _enter() {
     this.want = true;
-    if (!this.el) return;
-    if (this.level <= 0 || this.el.paused) {
+    const el = this._el();
+    if (!el) return;
+    if (this.level <= 0 || el.paused) {
       this.startedAt = performance.now() / 1000;
       try { this.onSongStart?.(this.song); } catch (e) { console.error(e); }
     }
-    if (this.el.paused && !this.unlocking) this._play();
+    if (el.paused && !this.unlocking) this._play();
   }
 
   _leave() {
@@ -288,20 +386,59 @@ export class Rave {
   }
 
   _wrap(s) {
-    const d = this.map.duration;
+    const d = this.total;
     return ((s % d) + d) % d;
   }
 
-  // the clock: the song's heard time. Follows the <audio> while it's running (its currentTime moves in steps: predicted
-  // from the last anchor, re-anchored past RESYNC, nudged toward it otherwise), else runs on by itself
+  // each song's place in the playlist (from the durations)
+  _times() {
+    let t = 0;
+    for (const s of this.songs) {
+      s.start = t;
+      t += s.map.duration;
+    }
+    this.total = t;
+  }
+
+  // the song the clock's in now: on a change, the one before stopped, the next started if you're in (and its card)
+  _locate() {
+    let i = this.songs.findIndex((s) => this.vt >= s.start && this.vt < s.start + s.map.duration);
+    if (i < 0) i = 0;
+    if (i === this.cur) return;
+    const was = this.songs[this.cur];
+    this.cur = i;
+    const song = this.songs[i];
+    this.song = song.meta;
+    this.prog = PROGRAMS[song.program] || PROGRAMS.rave;
+    this.headPat = this.headPrev = null;
+    this.live = false;
+    this.lastCt = -1;
+    this.offset = 0;
+    this._drawTitle();
+    if (was.el && !was.el.paused) was.el.pause();
+    // (the one after it loads while this one plays)
+    const next = this.songs[(i + 1) % this.songs.length];
+    if (next.el && next !== song) next.el.preload = 'auto';
+    if (this.want && song.el && !this.unlocking && this.ctx?.state === 'running') {
+      this.startedAt = performance.now() / 1000;
+      try { this.onSongStart?.(this.song); } catch (e) { console.error(e); }
+      this._play();
+    }
+  }
+
+  // the clock: the playlist's heard time. Follows the playing <audio> while it's running (its currentTime moves in
+  // steps: predicted from the last anchor, re-anchored past RESYNC, nudged toward it otherwise), else runs on by itself;
+  // at a song's end, on into the next
   _clock(dt) {
-    const el = this.el;
+    const song = this.songs[this.cur];
+    const el = song.el;
     const running = el && !this.unlocking && this.ctx.state === 'running' && !el.paused && !el.seeking &&
       el.readyState >= 3;
     if (!running) {
       this.live = false;
       this.lastCt = -1;
       this.vt = this._wrap(this.vt + dt);
+      this._locate();
       return;
     }
     const now = performance.now() / 1000;
@@ -313,13 +450,12 @@ export class Rave {
         this.live = true;
         this.anchorSong = ct;
         this.anchorWall = now;
-        const d = this.map.duration;
-        let off = this.vt + dt - (ct - lat);
-        off -= d * Math.round(off / d);
+        const off = this.vt + dt - song.start - (ct - lat);
         this.offset = Math.abs(off) < 0.5 ? off : 0;
       } else {
         this.lastCt = ct;
         this.vt = this._wrap(this.vt + dt);
+        this._locate();
         return;
       }
     }
@@ -332,23 +468,38 @@ export class Rave {
       } else this.anchorSong += drift * 0.1;
     }
     this.offset *= Math.exp(-dt / SLEW);
-    this.vt = this._wrap(this.anchorSong + (now - this.anchorWall) - lat + this.offset);
+    const t = this.anchorSong + (now - this.anchorWall) - lat + this.offset;
+    const d = song.map.duration;
+    if (t >= d) {
+      // its end (by the beat map: the file may run a few ms on): the next song, from its start
+      this.vt = this._wrap(song.start + d + Math.min(t - d, 0.1));
+      this._locate();
+      return;
+    }
+    this.vt = song.start + Math.max(0, t);
   }
 
   // the song's fade: in once the player's in, out once they've left, then paused
   _fade(dt) {
-    const target = this.want && this.el ? 1 : 0;
+    const el = this._el();
+    const target = this.want && el ? 1 : 0;
     this.fadeT = THREE.MathUtils.clamp((this.fadeT || 0) + (target ? dt / FADE_IN : -dt / FADE_OUT), 0, 1);
     this.level = smooth(0, 1, this.fadeT);
-    this.playing = !!(this.want && this.el && !this.unlocking && !this.el.paused && this.ctx.state === 'running');
-    if (!this.el) return;
-    this.gain.gain.setTargetAtTime(SONG_GAIN * this.level, this.ctx.currentTime, 0.03);
-    if (!this.want && this.fadeT <= 0 && !this.el.paused && !this.unlocking) this.el.pause();
+    this.playing = !!(this.want && el && !this.unlocking && !el.paused && this.ctx.state === 'running');
+    if (!el) return;
+    this.gain.gain.setTargetAtTime(SONG_GAIN * this.songs[this.cur].gain * this.level, this.ctx.currentTime, 0.03);
+    if (!this.want && this.fadeT <= 0 && !el.paused && !this.unlocking) el.pause();
   }
 
-  // a test hook: put the clock at a song time (s) while the song isn't playing
+  // test hooks: put the clock at a time in the playlist (s), or into a song by name, while no song's playing
   setTime(s) {
     this.vt = this._wrap(s);
+    this._locate();
+  }
+
+  setSong(name, s = 0) {
+    const song = this.songs.find((q) => q.name === name);
+    if (song) this.setTime(song.start + s);
   }
 
   // ------------------------------------------------------------------------------------------------------ the beat
@@ -358,15 +509,19 @@ export class Rave {
   // bar: bars since it; phase, barPhase: 0..1 through the beat, the bar; loud, kick, top: the beat map's values for
   // this bar (0..1 over the song; its kick reads low under the drops' sub bass, use energy for how hard it goes);
   // energy: 0..1, how lively the section is (1 in a drop); pulse: 0..1, the kick's flash, falling through the beat;
-  // section: intro, groove, breakdown, build, drop or outro; sectionBar: bars into it; bpm; playing: the song's heard
+  // section: intro, groove, breakdown, build, drop or outro; part: its name (the Thriller remix's by hand: rise, creep,
+  // hush, hit, claw, ...; else the section's); sectionBar: bars into it; bpm; playing: the song's heard; song: its name
   beat() {
     return this.st;
   }
 
   _state() {
-    const m = this.map;
+    const song = this.songs[this.cur];
+    const m = song.map;
     const st = this.st;
-    const s = this.vt;
+    const s = this.vt - song.start;
+    this.info = song.info;
+    this.bars = song.bars;
     const P = 60 / m.bpm;
     const beat = (s - m.down0) / P;
     const bar = beat / m.bpb;
@@ -385,6 +540,8 @@ export class Rave {
     st.kick = row[1];
     st.top = row[2];
     st.section = kind;
+    st.part = bi >= n && n ? 'outro' : info.part || kind;
+    st.song = song.name;
     st.sectionBar = bi >= n && n ? bi - n : bi - info.start + st.barPhase;
     st.sectionLen = bi >= n && n ? 4 : info.len;
     st.sectionId = bi >= n && n ? info.id + 1 : info.id;
@@ -392,10 +549,11 @@ export class Rave {
     st.playing = this.playing;
     const ramp = kind === 'build' ? clamp01(st.sectionBar / st.sectionLen) : 0;
     st.ramp = ramp;
-    st.energy = kind === 'build' ? ENERGY.build + 0.45 * ramp
-      : kind === 'outro' ? ENERGY.outro * (1 - 0.6 * clamp01(st.sectionBar / st.sectionLen)) : ENERGY[kind];
+    const E = this.prog.energy;
+    st.energy = kind === 'build' ? E.build + 0.45 * ramp
+      : kind === 'outro' ? E.outro * (1 - 0.6 * clamp01(st.sectionBar / st.sectionLen)) : E[kind];
     st.energy = Math.min(1, st.energy + 0.08 * st.top * (kind === 'drop' ? 0 : 1));
-    st.pulse = Math.exp(-st.phase * 5) * PULSE[kind];
+    st.pulse = Math.exp(-st.phase * 5) * this.prog.pulse[kind];
     // the last half beat before a drop: the song goes quiet there; so does the room
     st.blackout = kind === 'build' && info.start + info.len < n && this.info[info.start + info.len]?.kind === 'drop' &&
       bi === info.start + info.len - 1 && st.barPhase > 0.875 ? 1 : 0;
@@ -406,22 +564,32 @@ export class Rave {
 
   // ------------------------------------------------------------------------------------------------------- loading
 
-  async _loadMap() {
-    try {
-      const j = await fetch(MAP_URL).then((r) => r.json());
-      this.map = {
-        bpm: j.bpm, bpb: j.beats_per_bar || 4, duration: j.duration, beat0: j.first_beat, down0: j.first_downbeat,
-      };
-      this.bars = j.bars || [];
-      this.info = sections(this.bars);
-      if (j.artist) this.song.artist = j.artist;
-      if (j.title) this.song.title = j.title;
-      if (j.cover) this.song.cover = `${BASE}assets/audio/rave/${j.cover}`;
-      if (j.link) this.song.link = j.link;
-      this._drawTitle();
-    } catch (e) {
-      console.warn('rave: no beat map, 128 BPM from the start:', e.message);
-    }
+  async _loadMaps() {
+    await Promise.all(this.songs.map(async (song) => {
+      try {
+        const j = await fetch(`${RAVE_DIR}${song.name}.json`).then((r) => r.json());
+        song.map = {
+          bpm: j.bpm, bpb: j.beats_per_bar || 4, duration: j.duration, beat0: j.first_beat, down0: j.first_downbeat,
+        };
+        song.bars = j.bars || [];
+        const barLen = 60 / j.bpm * song.map.bpb;
+        song.info = j.sections ? authored(j.sections, Math.ceil((j.duration - j.first_downbeat) / barLen))
+          : sections(song.bars);
+        song.gain = j.gain || 1;
+        const meta = song.meta;
+        if (j.artist) meta.artist = j.artist;
+        if (j.title) meta.title = j.title;
+        if (j.cover) meta.cover = `${RAVE_DIR}${j.cover}`;
+        if (j.link) meta.link = j.link;
+      } catch (e) {
+        console.warn(`rave: no beat map for ${song.name}, ${song.map.bpm} BPM from its start:`, e.message);
+      }
+    }));
+    // (the durations as measured: the clock kept in the same song, as far into it)
+    const into = this.vt - this.songs[this.cur].start;
+    this._times();
+    this.vt = this._wrap(this.songs[this.cur].start + into);
+    this._drawTitle();
   }
 
   // the ambulances: one copy of the model per layout.bay.ambulances entry, its rear (its box's least x) at rear_cm,
@@ -894,9 +1062,10 @@ export class Rave {
     this.led = {
       uScene: { value: 0 }, uBeat: { value: 0 }, uTime: { value: 0 }, uKick: { value: 0 }, uBright: { value: 0 },
       uA: { value: new THREE.Color() }, uB: { value: new THREE.Color() }, uBuild: { value: 0 }, uReduced: { value: 0 },
-      uTitle: { value: 0 }, uTitleTex: { value: this.titleTex }, uFog: this.uFog,
+      uTitle: { value: 0 }, uTitleTex: { value: this.titleTex }, uFog: this.uFog, uFlat: { value: 0 },
       uLeds: { value: new THREE.Vector2(Math.round(w / 0.03), Math.round(h / 0.03)) },     // a 3 cm pitch
       uAspect: { value: w / h },
+      ...brandUniforms(),       // (the logos, for 20-25)
     };
     const geo = new THREE.PlaneGeometry(w, h);
     const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
@@ -919,6 +1088,31 @@ export class Rave {
     mesh.castShadow = mesh.receiveShadow = false;
     this.group.add(mesh);
     this.screenMesh = mesh;
+  }
+
+  // the Burnout Badge Co badge on the DJ booth's front (user 2026-12-10: "place this logo onto the center of the DJ
+  // booth instead of the star of life emblem"): in the dark panel tools/rave_bay.py leaves for it (layout.bay.
+  // booth_logo), as big as fits, glowing a little (a light box: it's dark down there)
+  _boothLogo() {
+    const L = this.bay.booth_logo;
+    if (!L) return;
+    new THREE.TextureLoader().load(`${BASE}assets/rave/brand_badge.png`, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const a = tex.image.width / tex.image.height;
+      const w = Math.min(L.w_cm / 100, L.h_cm / 100 * a);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w / a), new THREE.MeshStandardMaterial({
+        name: 'BoothLogo', map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: LOGO_NITS,
+        roughness: 0.45, alphaTest: 0.5,
+      }));
+      const n = this.u2t(L.normal.map((v) => v * 100)).normalize();
+      mesh.position.copy(this.u2t(L.at_cm)).addScaledVector(n, 0.004);
+      mesh.rotation.y = Math.atan2(n.x, n.z);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.boothLogo = mesh;
+    }, undefined, (e) => console.warn('rave: no booth badge:', e?.message || e));
   }
 
   // --------------------------------------------------------------------------------------------------- each frame
@@ -947,9 +1141,11 @@ export class Rave {
     const gentle = this.reduced;
     const wall = performance.now() / 1000;
     const dark = 1 - (gentle ? 0.7 : 1) * st.blackout;
+    const P = this.prog;
+    const thr = P.name === 'thriller';
 
     // the palette: two colours by section and phrase; in a drop the heads swap them every 2 bars
-    const pals = PALETTES[kind];
+    const pals = pick(P.palettes, st);
     const pal = pals[(st.sectionId * 3 + st.phrase) % pals.length];
     const A = this._ca.setRGB(...COL[pal[0]], THREE.LinearSRGBColorSpace);
     const B = this._cb.setRGB(...COL[pal[1]], THREE.LinearSRGBColorSpace);
@@ -963,21 +1159,34 @@ export class Rave {
       const inBar = ((bi % 4) + 4) % 4;
       const sb = Math.floor(st.sectionBar);
       let cue = false;
-      if (drop) cue = sb === 0 || (sb % 4 === 0 && inBar === 0) || (sb % 8 === 7 && inBar >= 2);
+      if (thr) cue = this._lightning(st, inBar, sb);
+      else if (drop) cue = sb === 0 || (sb % 4 === 0 && inBar === 0) || (sb % 8 === 7 && inBar >= 2);
       else if (kind === 'build') {
         const left = st.sectionLen - sb;
         cue = left === 1 ? inBar < 3 : left === 2 && inBar % 2 === 0;
       }
-      if (cue && wall - this.flashAt >= STROBE_GAP) this.flashAt = wall;
+      if (cue && wall - this.flashAt >= STROBE_GAP) {
+        this.flashAt = wall;
+        this.flashGain = 1;
+        if (thr) this.afterAt = wall + 0.42;     // (lightning: again, dimmer, still no more than 3 a second)
+      }
     }
     this.lastBeat = bi;
+    if (this.afterAt && wall >= this.afterAt) {
+      if (wall - this.flashAt >= STROBE_GAP && !gentle) {
+        this.flashAt = wall;
+        this.flashGain = 0.45;
+      }
+      this.afterAt = 0;
+    }
     const since = wall - this.flashAt;
-    const flash = since < FLASH ? 1 : since < FLASH + 0.15 ? Math.exp(-(since - FLASH) / 0.03) : 0;
+    const flash = (since < FLASH ? 1 : since < FLASH + 0.15 ? Math.exp(-(since - FLASH) / 0.03) : 0) * this.flashGain;
 
     // ---- the washes (the game's real lights): the palette's colours, pulsing in a drop, left and right in turn; white
     // at a strobe flash
-    const wl = (kind === 'drop' ? 0.5 + 0.5 * pulse : kind === 'build' ? 0.35 + 0.45 * st.ramp
-      : kind === 'breakdown' ? 0.25 + 0.05 * Math.sin(TAU * st.bar / 8) : 0.3 + 0.25 * pulse) * dark;
+    const wl = (thr ? this._thrillerWash(st, pulse)
+      : kind === 'drop' ? 0.5 + 0.5 * pulse : kind === 'build' ? 0.35 + 0.45 * st.ramp
+        : kind === 'breakdown' ? 0.25 + 0.05 * Math.sin(TAU * st.bar / 8) : 0.3 + 0.25 * pulse) * dark;
     // (in the palette's more saturated colour when one's white: a white wash greys the whole room)
     const satA = Math.max(A.r, A.g, A.b) - Math.min(A.r, A.g, A.b);
     const satB = Math.max(B.r, B.g, B.b) - Math.min(B.r, B.g, B.b);
@@ -985,7 +1194,7 @@ export class Rave {
     this.washes.forEach((w, i) => {
       const left = this.bay.washes[i].at_cm[1] < 0;
       const alt = drop && !gentle ? ((mod2(bi) === 0) === left ? 1 : 0.6) : 1;
-      w.color.copy(washCol).lerp(this._c.setRGB(1, 0.97, 0.92), flash);
+      w.color.copy(washCol).lerp(thr ? this._c.setRGB(0.72, 0.84, 1) : this._c.setRGB(1, 0.97, 0.92), clamp01(flash));
       w.level = Math.max(wl * alt, flash);
     });
 
@@ -1010,6 +1219,34 @@ export class Rave {
     this._drawLasers(st, laserCol, laserLevel, gentle);
     this._drawScreen(st, A, B, pulse, dark, gentle, wall);
     this._lamps(st, dark, gentle);
+  }
+
+  // the Thriller remix's lightning (the strobes): its hits, a drop's 8-bar phrases' downbeats, the finale's hooks (every
+  // 4th bar), thunder now and then in the quiet parts, the last bar of a build (the hush's near silence, the climb)
+  _lightning(st, inBar, sb) {
+    const part = st.part;
+    if (part === 'hit') return inBar === 0 || inBar === 2;
+    if (part === 'finale') return sb % 4 === 0 && inBar === 0;
+    if (st.section === 'drop') return sb % 8 === 0 && inBar === 0;
+    if (part === 'rise') return (sb === 3 || sb === 6) && inBar === 0;
+    if (st.section === 'build') return st.sectionLen - sb === 1 && inBar < 3;
+    if (part === 'creep' || part === 'interlude' || part === 'bridge' || part === 'verse') return sb % 8 === 7 && inBar === 3;
+    return false;
+  }
+
+  // the Thriller remix's washes (the room's real light): dim moonlight while the zombies gather, dying away in the hush,
+  // pounding in the drops
+  _thrillerWash(st, pulse) {
+    const part = st.part;
+    const kind = st.section;
+    if (part === 'rise') return 0.24 + 0.05 * Math.sin(TAU * st.time / 7);
+    if (part === 'hush') return 0.32 * (1 - 0.8 * st.ramp);
+    if (part === 'hit') return 0.6 + 0.4 * pulse;
+    if (kind === 'drop') return 0.45 + 0.55 * pulse;
+    if (kind === 'build') return 0.25 + 0.5 * st.ramp;
+    if (kind === 'breakdown') return 0.2 + 0.05 * Math.sin(TAU * st.bar / 8);
+    if (kind === 'outro') return 0.25 * (1 - 0.5 * clamp01(st.sectionBar / st.sectionLen));
+    return 0.3 + 0.3 * pulse;
   }
 
   // where each head points: its section's pattern, eased from the last one over a beat or so
@@ -1045,6 +1282,26 @@ export class Rave {
         const squeeze = 1 - 0.6 * st.ramp;
         return U(out, 58.5, h.uy * 1.3 * squeeze, lift + 0.2 + 3.6 * (0.5 + 0.5 * Math.sin(TAU * b / per - h.k * 0.4)));
       }
+      case 'search':                       // the Thriller remix's: searchlights, each its own slow sweep of the floor
+        return U(out, 60.6 + 2.8 * Math.sin(TAU * st.time / (9 + h.i * 0.7) + h.i * 2.1),
+          6.5 * Math.sin(TAU * st.time / (12 + h.i * 0.9) + h.i * 1.3), 0);
+      case 'pin': {                        // all on the lead zombie's chest (main.js's focus), wandering a little
+        const f = this.focus;
+        return U(out, (f ? f.x : 60.5) + 0.18 * Math.sin(TAU * b / 8 + h.i),
+          (f ? f.z : 0) + 0.18 * Math.cos(TAU * b / 8 + h.i * 1.7), 1.2);
+      }
+      case 'rake': {                       // across the dancers: two beats one way, two the other (with their claws)
+        const f = this.focus;
+        const half = Math.floor(b / 2);
+        const to = mod2(half) ? 1 : -1;
+        const sw = -to + 2 * to * smooth(0, 0.35, b / 2 - half);
+        return U(out, (f ? f.x : 60.5) + 1, (f ? f.z : 0) + 3.2 * sw + (h.k - (h.n - 1) / 2) * 0.35, 0.8);
+      }
+      case 'crowd': {                      // a head on each dancer, following them
+        const d = this.spots.length ? this.spots[h.i % this.spots.length] : null;
+        if (!d) return U(out, 60.5, h.uy, 1);
+        return U(out, d.x + 0.12 * Math.sin(TAU * b / 4 + h.i), d.z, 1.1 + 0.25 * Math.sin(TAU * b / 8 + h.i));
+      }
       default:
         return U(out, 58, h.uy * 1.3, 1.5 + lift);
     }
@@ -1052,7 +1309,7 @@ export class Rave {
 
   _moveHeads(st, A, B, swap, pulse, dark, gentle) {
     const kind = st.section;
-    const list = HEADS[kind];
+    const list = pick(this.prog.heads, st);
     const name = list[(st.sectionId + st.phrase) % list.length];
     if (name !== this.headPat) {
       this.headPrev = this.headPat;
@@ -1111,7 +1368,9 @@ export class Rave {
     const [start, dir, end, major, rot] = this._v;
     const n = this._n;
     // the beam's angle across (deg): narrow in the drops, narrowing through a build, wide and soft when it's calm
-    const deg = kind === 'drop' ? 4.5 : kind === 'build' ? 7 - 3.5 * st.ramp : kind === 'breakdown' ? 11 : 8;
+    let deg = kind === 'drop' ? 4.5 : kind === 'build' ? 7 - 3.5 * st.ramp : kind === 'breakdown' ? 11 : 8;
+    if (this.headPat === 'pin' || this.headPat === 'crowd') deg = 3.5;       // (spotlights on the dancers)
+    else if (this.headPat === 'search') deg = 5;
     const tanH = Math.tan(THREE.MathUtils.degToRad(deg / 2));
     let count = 0;
     const put = (o, d, r0, half, col, gain) => {
@@ -1171,13 +1430,19 @@ export class Rave {
   }
 
   _laserColour(st) {
-    const list = LASER_COLS[st.section];
+    const list = pick(this.prog.laserCols, st);
     return this._cl.setRGB(...COL[list[(st.sectionId + st.phrase) % list.length]], THREE.LinearSRGBColorSpace);
   }
 
   // how much of the lasers there is: mostly the builds and the drops
   _laserLevel(st) {
     const k = st.section;
+    if (this.prog.name === 'thriller') {
+      const L = { rise: 0, creep: 0.3, hush: 0, hit: 1, verse: 0.35, verse2: 0.4, interlude: 0.35, bridge: 0.22, outro: 0.25 };
+      if (st.part in L) return L[st.part];
+      if (k === 'build') return st.ramp < 0.5 ? 0 : 0.4 + 1.2 * (st.ramp - 0.5);
+      return k === 'drop' ? 1 : 0.3;
+    }
     if (k === 'drop') return 1;
     if (k === 'build') return st.ramp < 0.5 ? 0 : 0.4 + 1.2 * (st.ramp - 0.5);
     if (k === 'groove') return 0.45;
@@ -1186,7 +1451,7 @@ export class Rave {
   }
 
   _drawLasers(st, col, level, gentle) {
-    const list = LASERS[st.section];
+    const list = pick(this.prog.lasers, st);
     const pat = level > 0 ? list[(st.sectionId + st.phrase) % list.length] : null;
     const at = this.laserAttr;
     const [d, e] = this._v;
@@ -1234,6 +1499,10 @@ export class Rave {
               yaw = 0.55 * Math.sin(Math.PI * b / 2 + ph) + u * 0.12;
               pitch = L.lift + 0.02 + 0.03 * u;
               break;
+            case 'mist':                   // a sheet low over the crowd, rippling slowly (the Thriller remix's fog)
+              yaw = u * 1.3;
+              pitch = L.lift + 0.02 + 0.035 * Math.sin(TAU * q.time / 9 + u * 4 + ph);
+              break;
             case 'chase':                  // a line at a time across the fan, an eighth note each
               yaw = u * 0.9;
               pitch = L.lift + 0.04;
@@ -1271,7 +1540,7 @@ export class Rave {
   _drawScreen(st, A, B, pulse, dark, gentle, wall) {
     const u = this.led;
     const kind = st.section;
-    const list = LED[kind];
+    const list = pick(this.prog.led, st);
     let scene = list[(kind === 'drop' ? st.phrase : st.sectionId + st.phrase) % list.length];   // (a drop opens on the star)
     if (gentle) scene = LED_GENTLE[scene] ?? scene;
     u.uScene.value = scene;
@@ -1280,6 +1549,8 @@ export class Rave {
     u.uKick.value = pulse;
     u.uBuild.value = st.ramp;
     u.uReduced.value = gentle ? 1 : 0;
+    // (the monitor flatlined while the zombies rise and in the hush)
+    u.uFlat.value = st.part === 'rise' || st.part === 'hush' ? 1 : 0;
     u.uA.value.copy(A);
     u.uB.value.copy(B);
     const bright = kind === 'drop' ? 1 : kind === 'build' ? 0.55 + 0.45 * st.ramp : kind === 'breakdown' ? 0.5
@@ -1337,7 +1608,10 @@ export class Rave {
 // QRS spike on each beat; 1 the Star of Life (blue, white edged, the rod and its snake) over turning rays and rings
 // leaving it on the beats; 2 a tunnel of rounded rectangles rushing out, one a beat; 3 bars, a new level each beat; 4
 // the ambulances' chevrons (red and yellow) climbing; 5 a checkerboard flipping each beat; 6 a slow plasma; 7 a burst of
-// rays and a ring on each beat. Over it, every so often, the song's artist and title (uTitle, uTitleTex)
+// rays and a ring on each beat; the Thriller remix's: 8 a full moon over a graveyard (clouds drifting, bats flapping on
+// the beat, mist along the ground), 9 eyes in the dark (blinking, some shutting a while), 10 a storm (rain, a bolt every
+// other beat), 11 the monitor in red (flatlined with uFlat: a lone beat a bar). Over it, every so often, the song's
+// artist and title (uTitle, uTitleTex)
 const LED_SHADER = `
   uniform float uScene;
   uniform float uBeat;
@@ -1347,6 +1621,7 @@ const LED_SHADER = `
   uniform float uBuild;
   uniform float uReduced;
   uniform float uTitle;
+  uniform float uFlat;
   uniform float uFog;
   uniform float uAspect;
   uniform vec2 uLeds;
@@ -1466,6 +1741,138 @@ const LED_SHADER = `
     return c * (0.6 + 0.5 * uKick) + vec3(1.0) * ring * (0.4 + 0.8 * uKick);
   }
 
+  float hash2(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
+  float vnoise(vec2 q) {
+    vec2 i = floor(q);
+    vec2 f = fract(q);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 q) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * vnoise(q); q *= 2.03; a *= 0.5; }
+    return v;
+  }
+  float segd(vec2 q, vec2 a, vec2 b) {
+    vec2 pa = q - a;
+    vec2 ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+  }
+
+  // (the graveyard's ground is at about a fifth of the way up: below that the booth hides the wall from the floor)
+  vec3 sceneMoon(vec2 p) {
+    float h = p.y + 0.5;
+    vec3 c = mix(uB * 0.12, uB * 0.02, h);
+    vec2 mc = vec2(uAspect * 0.2, 0.24);
+    float r = length(p - mc);
+    float moon = smoothstep(0.155, 0.145, r);
+    float crater = fbm((p - mc) * 10.0 + 3.0);
+    c += uA * exp(-max(r - 0.15, 0.0) * 7.0) * (0.3 + 0.15 * uKick);
+    c = mix(c, vec3(1.0, 0.95, 0.82) * (0.65 + 0.45 * crater), moon);
+    float cl = fbm(vec2(p.x * 1.5 + uTime * 0.04, p.y * 3.5 + 7.0));
+    c = mix(c, uB * 0.05, smoothstep(0.52, 0.78, cl) * smoothstep(-0.05, 0.25, p.y) * 0.9);
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k);
+      float bx = (fract(uTime * 0.045 + fk * 0.37) * 1.4 - 0.7) * uAspect;
+      float by = 0.2 + 0.1 * sin(uTime * 0.5 + fk * 2.0) + 0.05 * fk;
+      vec2 q = (p - vec2(bx, by)) / (0.03 + 0.008 * fk);
+      float flap = 0.7 * sin((uBeat + fk * 0.3) * TAU);
+      vec2 tl = vec2(-1.7, 0.3 + flap);
+      vec2 tr = vec2(1.7, 0.3 + flap);
+      float d = min(min(segd(q, vec2(0.0), tl), segd(q, vec2(0.0), tr)),
+        min(segd(q, tl, vec2(-0.9, -0.25)), segd(q, tr, vec2(0.9, -0.25))));
+      c = mix(c, vec3(0.0), clamp(smoothstep(0.42, 0.2, d) + smoothstep(0.5, 0.35, length(q)), 0.0, 1.0));
+    }
+    float ground = -0.2 + 0.03 * sin(p.x * 2.7 + 0.6) + 0.015 * sin(p.x * 6.1);
+    float x = p.x * 2.4;
+    float id = floor(x + 0.5);
+    float fx = (x - id) / 2.4;
+    float kind = hash1(id * 1.3);
+    float base = ground - 0.02;
+    float sil = step(p.y, ground);
+    if (kind < 0.55) {                        // a tombstone, round topped
+      float w = 0.05 + 0.03 * hash1(id * 7.7);
+      float top = base + 0.08 + 0.09 * hash1(id * 3.1);
+      float body = step(abs(fx), w) * step(p.y, top) * step(base, p.y);
+      float cap = step(length(vec2(fx, p.y - top)), w);
+      sil = max(sil, max(body, cap));
+    } else if (kind < 0.85) {                 // a cross
+      float top = base + 0.13 + 0.08 * hash1(id * 3.1);
+      float post = step(abs(fx), 0.013) * step(p.y, top) * step(base, p.y);
+      float arm = step(abs(fx), 0.045) * step(abs(p.y - (top - 0.04)), 0.012);
+      sil = max(sil, max(post, arm));
+    }
+    c += uA * 0.2 * exp(-abs(p.y - ground) * 16.0) * (0.7 + 0.3 * sin(uTime * 0.6 + p.x * 3.0));
+    return mix(c, vec3(0.0), sil);
+  }
+
+  vec3 sceneEyes(vec2 p) {
+    vec2 g = p * vec2(2.6, 3.4);
+    vec2 id = floor(g);
+    vec2 f = fract(g) - 0.5;
+    float h = hash2(id + 17.0);
+    float cyc = uBeat / 4.0 + h * 9.0;
+    float open = step(0.3, hash1(floor(cyc) * 1.7 + h * 13.0)) * step(0.3, h);
+    float ph = fract(cyc);
+    float lid = 1.0 - 0.92 * step(0.86, ph) * step(ph, 0.94);
+    vec2 o = (vec2(hash1(h * 91.0), hash1(h * 37.0)) - 0.5) * 0.35;
+    vec2 q = (f - o) / vec2(2.6, 3.4);
+    float sz = 0.028 + 0.012 * hash1(h * 5.0);
+    float d = min(length((q - vec2(-sz * 1.6, 0.0)) * vec2(1.0, 2.0 / lid)),
+      length((q - vec2(sz * 1.6, 0.0)) * vec2(1.0, 2.0 / lid)));
+    float eye = smoothstep(sz, sz * 0.55, d);
+    float slit = smoothstep(sz * 0.25, sz * 0.1, min(abs(q.x + sz * 1.6), abs(q.x - sz * 1.6)));
+    vec3 col = h > 0.75 ? uB : uA;
+    vec3 c = col * eye * (1.0 - 0.8 * slit) * (0.9 + 0.7 * uKick);
+    c += col * 0.2 * exp(-d * d / (sz * sz * 6.0));
+    return c * open;
+  }
+
+  vec3 sceneStorm(vec2 p) {
+    float bb = uBeat / 2.0;
+    float k = floor(bb);
+    float ph = fract(bb);
+    vec3 c = uB * 0.05;
+    vec2 rp = vec2(p.x * 45.0 + p.y * 8.0, p.y * 2.5 + uTime * 5.0);
+    c += vec3(0.35, 0.45, 0.6) * step(0.965, hash2(floor(rp))) * 0.25;
+    float x0 = (hash1(k * 3.7) - 0.5) * uAspect * 0.7;
+    float t = (0.5 - p.y) * 7.0;
+    float si = floor(t);
+    float xs = x0;
+    for (int i = 0; i < 7; i++) {
+      if (float(i) >= si) break;
+      xs += (hash1(k * 7.1 + float(i) * 3.3) - 0.5) * 0.2;
+    }
+    float xe = xs + (hash1(k * 7.1 + si * 3.3) - 0.5) * 0.2;
+    float d = abs(p.x - mix(xs, xe, fract(t)));
+    float fl = exp(-ph * 7.0);
+    float reach = step(p.y, 0.5) * step(-0.25 + 0.35 * hash1(k * 5.3), p.y);
+    c += (vec3(0.95, 0.95, 1.0) * smoothstep(0.014, 0.004, d) * 1.4 + uA * exp(-d * 14.0) * 0.5) * fl * reach;
+    c += uA * 0.18 * fl * fl;
+    return c;
+  }
+
+  vec3 sceneMonitor(vec2 p) {
+    float x01 = p.x / uAspect + 0.5;
+    vec2 g = abs(fract(p * 6.0) - 0.5);
+    float grid = step(0.47, max(g.x, g.y)) * 0.05 + 0.01;
+    float head = fract(uBeat / 4.0);
+    float age = fract(head - x01);
+    float amp = mix(1.0, floor(x01 * 4.0) < 0.5 ? 0.9 : 0.0, uFlat);
+    float ph = fract(x01 * 4.0);
+    float y = ecg(ph) * amp + 0.06;
+    float dy = (ecg(ph + 0.002) - ecg(ph - 0.002)) * amp / (0.004 / 4.0 * uAspect);
+    float d = abs(p.y - y) / sqrt(1.0 + dy * dy);
+    float line = smoothstep(0.028, 0.008, d) * (exp(-age * 2.5) * 0.9 + 0.1);
+    float hamp = mix(1.0, floor(head * 4.0) < 0.5 ? 0.9 : 0.0, uFlat);
+    float dot = smoothstep(0.05, 0.0, length(vec2((x01 - head) * uAspect, p.y - (ecg(fract(head * 4.0)) * hamp + 0.06))));
+    vec3 trace = vec3(1.0, 0.06, 0.04);
+    return trace * (line * 1.2 + dot * 1.5) + vec3(0.4, 0.04, 0.03) * grid;
+  }
+
+${BRAND_GLSL}
+
   void main() {
     vec2 cells = vUv * uLeds;
     vec2 cuv = (floor(cells) + 0.5) / uLeds;
@@ -1478,7 +1885,12 @@ const LED_SHADER = `
     else if (uScene < 4.5) c = sceneChevron(p);
     else if (uScene < 5.5) c = sceneChecker(p);
     else if (uScene < 6.5) c = scenePlasma(p);
-    else c = sceneBurst(p);
+    else if (uScene < 7.5) c = sceneBurst(p);
+    else if (uScene < 8.5) c = sceneMoon(p);
+    else if (uScene < 9.5) c = sceneEyes(p);
+    else if (uScene < 10.5) c = sceneStorm(p);
+    else if (uScene < 11.5) c = sceneMonitor(p);
+    else c = sceneBrand(p, uScene - 20.0);
     // the artist and the title, over the picture dimmed behind them: in the wall's top half, clear of the booth and
     // the DJ in front of its lower half (seen from the dance floor his head's up to ~3.3 m up the wall; the title's from 3.45)
     if (uTitle > 0.0) {
